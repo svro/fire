@@ -41,7 +41,7 @@ function createMockElement(overrides = {}) {
 
 function loadSimulationApi(storedValues = {}) {
     const scriptPath = path.join(__dirname, '..', 'script.js');
-    const source = fs.readFileSync(scriptPath, 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'scenarios.js'), 'utf8') + `
+    const source = fs.readFileSync(path.join(__dirname, '..', 'projection.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'work.js'), 'utf8') + '\n' + fs.readFileSync(scriptPath, 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'scenarios.js'), 'utf8') + `
 globalThis.__testExports = {
     calculateScenarioPortfolioGrowth,
     getProjectionDuration,
@@ -989,4 +989,99 @@ test('renaming reuses the result while a financial change invalidates it', () =>
     assert.equal(api.comparisonResult({ ...plan, name: 'Changed', selected: false }), original);
     plan.controls.annualSpending += 500;
     assert.notEqual(api.comparisonResult(plan), original);
+});
+
+function searchForTest(plan) {
+    const sandbox = { self: {}, importScripts() {} };
+    for (const file of ['projection.js', 'fire-worker.js']) {
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), sandbox);
+    }
+    return sandbox.createFireSearch(plan);
+}
+
+test('heatmap cells match full Monte Carlo with common shocks, different ages and extra costs', () => {
+    const api = loadSimulationApi();
+    const inputs = { ...createBaseInputs(), startYear: 2026, endAge1: 40, endAge2: 43,
+        currentAge2: 31, retirementAge2: 34, annualSpending: 200, inflation: 2, annualReturn: 5,
+        pensionAge: 37, monthlyPension: 8, annualContribution2: -45 };
+    const costs = [{ amount: 40, startYear: 2026, endYear: 2029 }];
+    const search = searchForTest({ inputs, costs, count: 40, volatility: 14, inflationVolatility: 2 });
+    const rows = [31, 32, 38], columns = [32, 34, 39];
+    const { grid, first, second } = search({ rows, columns });
+    rows.forEach((a, i) => columns.forEach((b, j) => {
+        const mc = api.runMonteCarloAnalysis({ ...inputs, retirementAge1: a, retirementAge2: b },
+            40, 14, 2, true, { random: api.seededScenarioRandom(), pathLength: 110, costs });
+        assert.equal(grid[i][j] / 40, mc.successRate);
+        if (b === inputs.retirementAge2) assert.equal(first[a], grid[i][j]);
+        if (a === inputs.retirementAge1) assert.equal(second[b], grid[i][j]);
+    }));
+});
+
+test('solo search respects bounds and rejects an initial deficit even if later income covers it', () => {
+    const inputs = { ...createBaseInputs(), startYear: 2026, householdMode: 'solo', currentAge1: 102,
+        endAge1: 110, currentAssets: 100, annualContribution: 10000, monthlyPension: 1000 };
+    const options = { inputs, count: 4, volatility: 0, inflationVolatility: 0 };
+    const page = { rows: [103], columns: [0] };
+    const result = searchForTest({ ...options, costs: [{ amount: 101, startYear: 2026, endYear: 2026 }] })(page);
+    assert.deepEqual(plain(result.first), { 103: 0, 104: 0, 105: 0 });
+    assert.equal(result.second, null);
+    assert.equal(searchForTest({ ...options, costs: [] })(page).first[103], 4);
+});
+
+test('search keeps earlier successes when delaying retirement loses pension income', () => {
+    const inputs = { ...createBaseInputs(), startYear: 2026, householdMode: 'solo', currentAge1: 60,
+        endAge1: 64, currentAssets: 0, annualContribution: 0, pensionAge: 62, monthlyPension: 200, annualSpending: 0 };
+    const costs = [{ amount: 100, startYear: 2028, endYear: 2028 }];
+    const search = searchForTest({ inputs, costs, count: 3, volatility: 0, inflationVolatility: 0 });
+    assert.deepEqual(plain(search({ rows: [61], columns: [0] }).first), { 61: 3, 62: 0, 63: 0 });
+});
+
+function gradualWork() {
+    return { enabled: true, people: [
+        { salary: 3000, phases: [{ age: 31, percent: 80, net: null }, { age: 32, percent: 50, net: 1900 }] },
+        { salary: 2000, phases: [] }
+    ] };
+}
+
+test('phased salaries replace contributions, deduct spending once and stop independently', () => {
+    const api = loadSimulationApi();
+    const inputs = { ...createBaseInputs(), work: gradualWork(), annualSpending: 30000,
+        pensionAge2: 32, monthlyPension2: 500 };
+    const result = api.calculateScenarioPortfolioGrowth(inputs);
+    assert.deepEqual(plain(result.cashflowContributions), [0, 52800, 22800, 0, 0]);
+    assert.deepEqual(plain(result.cashflowNet), [0, 22800, -1200, -24000, -24000]);
+    assert.equal(result.hasShortfall, true);
+});
+
+test('solo phases support unpaid leave, return to work and inflation without early pension', () => {
+    const api = loadSimulationApi();
+    const work = gradualWork();
+    work.people[0].phases = [{ age: 31, percent: 0, net: null }, { age: 32, percent: 100, net: null }];
+    const inputs = { ...createBaseInputs(), work, householdMode: 'solo', inflation: 2,
+        pensionAge: 30, monthlyPension: 500, annualSpending: 1000 };
+    const result = api.calculateScenarioPortfolioGrowth(inputs);
+    assertAlmostEqual(result.cashflowNet[1], -1020);
+    assertAlmostEqual(result.cashflowNet[2], 35000 * 1.02 ** 2);
+    assertAlmostEqual(result.cashflowNet[3], 5000 * 1.02 ** 3);
+});
+
+test('work phases survive saved plans and legacy plans restore the savings model', () => {
+    const api = loadSimulationApi();
+    const plan = savedPlan({ work: gradualWork() });
+    assert.equal(api.restoreNamedScenario(plan), true);
+    assert.deepEqual(plain(api.captureScenario('Copy').work), plan.work);
+    const before = api.comparisonResult(plan);
+    plan.work.people[0].salary += 100;
+    assert.notEqual(api.comparisonResult(plan), before);
+    plan.work.people[0].phases[1].age = 31;
+    assert.equal(api.validateSavedScenario(plan), false);
+    api.restoreNamedScenario(savedPlan());
+    assert.equal(api.getInputs().work.enabled, false);
+});
+
+test('heatmap re-evaluates work phases when changing the last working age', () => {
+    const inputs = { ...createBaseInputs(), startYear: 2026, work: gradualWork(), annualSpending: 20000 };
+    const search = searchForTest({ inputs, costs: [], count: 4, volatility: 0, inflationVolatility: 0 });
+    const result = search({ rows: [31, 32, 33], columns: [31, 32] });
+    assert.deepEqual(plain(result.grid), [[0, 0], [0, 4], [4, 4]]);
 });

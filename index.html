@@ -176,6 +176,7 @@
                             <label for="showRealValues" data-i18n="showRealValues"></label>
                             <input type="checkbox" id="showRealValues" checked>
                         </div>
+                        <a class="fire-link" href="#workPanel" id="workLink" data-i18n="workTitle"></a>
                         <p class="chart-card-summary" data-i18n="contributionHelp"></p>
                         <div class="analysis-panel">
                             <div class="field-group">
@@ -231,6 +232,23 @@
                 </div>
             </div>
         </div>
+        <section class="scenarios-panel" id="workPanel">
+            <details id="workDetails">
+                <summary><span data-i18n="workTitle"></span><small id="workBadge"></small></summary>
+                <p class="scenario-note" data-i18n="workIntro"></p>
+                <form id="workForm">
+                    <div id="workPeople"></div>
+                    <p class="scenario-note" data-i18n="workHelp"></p>
+                    <div id="workPreview"></div>
+                    <div class="scenario-tools">
+                        <button class="scenario-primary" type="submit" data-i18n="workApply"></button>
+                        <button type="button" id="workOff" data-i18n="workOff"></button>
+                        <button type="button" id="workCancel" data-i18n="workCancel"></button>
+                    </div>
+                    <p class="scenario-note" id="workMessage" role="status"></p>
+                </form>
+            </details>
+        </section>
         <section class="scenarios-panel" id="scenarios" aria-labelledby="scenariosHeading">
             <div class="scenarios-heading">
                 <h2 id="scenariosHeading" data-i18n="scenariosTitle"></h2>
@@ -255,6 +273,7 @@
                 <span id="scenarioSelectionCount" class="scenario-note"></span>
                 <div id="savedScenarioList" class="saved-scenario-list"></div>
             </div>
+            <a class="fire-link" href="#fireSearch" data-i18n="fireTitle"></a>
             <p id="scenarioIntro" class="scenario-note" data-i18n="scenariosIntro"></p>
             <div id="scenarioQuick" hidden>
                 <label><span data-i18n="retirementAge1"></span><strong id="quickAge1"></strong><input type="range" data-person="1"></label>
@@ -272,6 +291,28 @@
                 <p class="scenario-note" data-i18n="scenarioCompareNote"></p>
             </details>
         </section>
+        <section class="scenarios-panel" id="fireSearch">
+            <details id="firePanel">
+                <summary data-i18n="fireTitle"></summary>
+                <p class="scenario-note" id="fireExplanation"></p>
+                <div class="fire-controls">
+                    <label><span data-i18n="fireTarget"></span>
+                        <select id="fireTarget"><option value="80">80%</option><option value="90">90%</option><option value="95" selected>95%</option><option value="99">99%</option></select>
+                    </label>
+                    <span id="fireCount"></span>
+                </div>
+                <p id="fireStatus" role="status"></p>
+                <div id="fireOutput" hidden>
+                    <div id="fireAnswers"></div>
+                    <h3 id="fireMapTitle"></h3>
+                    <p class="scenario-note" id="fireLegend"></p>
+                    <div id="fireNav"></div>
+                    <div id="fireGrid"></div>
+                    <div id="fireChoice"></div>
+                    <p class="scenario-note" data-i18n="fireNote"></p>
+                </div>
+            </details>
+        </section>
         <footer class="site-notice" aria-label="Privacy notice">
             <h2 class="site-notice-title" data-i18n="privacyTitle"></h2>
             <p class="site-notice-text" data-i18n="privacyLine1"></p>
@@ -279,7 +320,10 @@
             <p class="site-notice-text" data-i18n="privacyLine3"></p>
         </footer>
     </div>
+    <script src="projection.js"></script>
+    <script src="work.js"></script>
     <script src="script.js"></script>
     <script src="scenarios.js"></script>
+    <script src="fire-search.js"></script>
 </body>
 </html>

@@ -28,7 +28,7 @@ function captureScenario(name, id = `${Date.now()}-${Math.random().toString(36).
         id, name: name.trim().slice(0, 60), version: 1, savedAt: new Date().toISOString(),
         startYear: new Date().getFullYear(), controls, householdMode: getHouseholdMode(),
         currency: getCurrency(), analysisMode: getAnalysisMode(), showRealValues: showRealValuesCheckbox.checked,
-        chartView: activeChartView, costs: scenarioClone(extraCosts), selected: true
+        chartView: activeChartView, work: scenarioClone(workPlan), costs: scenarioClone(extraCosts), selected: true
     };
 }
 
@@ -39,6 +39,7 @@ function validateSavedScenario(plan) {
         || !['solo', 'couple'].includes(plan.householdMode) || !supportedCurrencies.includes(plan.currency)
         || !['deterministic', 'monte-carlo', 'stress-bear', 'stress-bear-5', 'stress-bear-10', 'stress-inflation', 'stress-extra-cost', 'stress-pension'].includes(plan.analysisMode)
         || typeof plan.showRealValues !== 'boolean' || !['portfolio', 'cashflow'].includes(plan.chartView)
+        || (plan.work !== undefined && !validWorkPlan(plan.work))
         || !plan.controls || !Array.isArray(plan.costs) || plan.costs.length > 200) return false;
     for (const [key, [min, max]] of Object.entries(SCENARIO_FIELDS)) {
         const value = plan.controls[key];
@@ -106,6 +107,8 @@ function restoreNamedScenario(plan) {
     }
     syncCurrentAssetsSlider(plan.controls.currentAssets);
     extraCosts = scenarioClone(plan.costs);
+    workPlan = scenarioClone(plan.work ?? emptyWorkPlan());
+    workDraft = null;
     householdMode = plan.householdMode;
     displayCurrency = plan.currency;
     analysisModeSelect.value = plan.analysisMode;
@@ -114,6 +117,7 @@ function restoreNamedScenario(plan) {
     let persisted = true;
     try {
         for (const [key, value] of Object.entries(plan.controls)) localStorage.setItem(key, String(value));
+        localStorage.setItem(WORK_KEY, JSON.stringify(workPlan));
         localStorage.setItem(EXTRA_COSTS_STORAGE_KEY, JSON.stringify(extraCosts));
         localStorage.setItem(HOUSEHOLD_MODE_STORAGE_KEY, householdMode);
         localStorage.setItem(CURRENCY_STORAGE_KEY, displayCurrency);
@@ -126,15 +130,9 @@ function restoreNamedScenario(plan) {
     return true;
 }
 
-function seededScenarioRandom(seed = 20261106) {
-    return () => {
-        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-        return (seed + 0.5) / 4294967296;
-    };
-}
 
 function simulatePlan(plan) {
-    const inputs = { ...plan.controls, annualReturn: plan.controls.portfolioReturns,
+    const inputs = { ...plan.controls, work: plan.work, annualReturn: plan.controls.portfolioReturns,
         householdMode: plan.householdMode, startYear: plan.startYear };
     return runMonteCarloAnalysis(inputs, plan.controls.simulationCount,
         plan.controls.returnVolatility, plan.controls.inflationVolatility, true,
@@ -142,7 +140,7 @@ function simulatePlan(plan) {
 }
 
 function calculateSavedScenario(plan, simulate = true) {
-    const inputs = { ...plan.controls, annualReturn: plan.controls.portfolioReturns,
+    const inputs = { ...plan.controls, work: plan.work, annualReturn: plan.controls.portfolioReturns,
         householdMode: plan.householdMode, startYear: plan.startYear };
     const base = calculateScenarioPortfolioGrowth(inputs, {}, plan.costs);
     const realValues = base.values.map((value, index) => value / base.inflationFactors[index]);
@@ -246,7 +244,7 @@ function comparisonPlans() {
 
 // Cache by financial inputs only. A rename or a change of view does not change the projection.
 function comparisonResult(plan) {
-    const key = JSON.stringify([plan.controls, plan.costs, plan.householdMode, plan.startYear]);
+    const key = JSON.stringify([plan.controls, plan.work, plan.costs, plan.householdMode, plan.startYear]);
     if (!scenarioResultCache.has(key)) {
         if (scenarioResultCache.size >= SCENARIO_LIMIT + 2) scenarioResultCache.delete(scenarioResultCache.keys().next().value);
         scenarioResultCache.set(key, calculateSavedScenario(plan, false));
@@ -282,6 +280,7 @@ function renderScenarioComparison() {
         ['scenarioShortfall', r => r.base.firstShortfallYear ?? scenarioText('scenarioNoShortfall')]
     ];
     const extra = [
+        ['workTitle', (r, p) => describeWorkPlan(p)],
         ['scenarioHorizon', r => r.base.years[0] + '–' + r.base.years.at(-1)],
         ['scenarioPension1', (r, p) => pension(r.pension1, p)],
         ['scenarioPension2', (r, p) => pension(r.pension2, p)],

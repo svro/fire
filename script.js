@@ -50,9 +50,6 @@ const languageButtons = document.querySelectorAll('[data-language-option]');
 const currencyButtons = document.querySelectorAll('[data-currency-option]');
 const householdModeButtons = document.querySelectorAll('[data-household-mode]');
 
-function normalizeHouseholdMode(value) {
-    return value === 'solo' ? 'solo' : 'couple';
-}
 
 function normalizeCurrency(value) {
     return supportedCurrencies.includes(value) ? value : 'EUR';
@@ -843,15 +840,13 @@ function getStressScenarioDefinition(mode, inputs) {
     return definitions[mode] || null;
 }
 
-function clamp(value, min, max) {
-    return Math.min(max, Math.max(min, value));
-}
 
 function getSimulationInputs() {
     const mode = getHouseholdMode();
 
     return {
         householdMode: mode,
+        work: workPlan,
         currentAge1: parseInt(currentAge1Slider.value, 10),
         retirementAge1: parseInt(retirementAge1Slider.value, 10),
         endAge1: parseInt(endAge1Slider.value, 10),
@@ -871,13 +866,6 @@ function getSimulationInputs() {
     };
 }
 
-function getProjectionDuration(inputs) {
-    if ((inputs.householdMode || 'couple') === 'solo') {
-        return Math.max(0, inputs.endAge1 - inputs.currentAge1);
-    }
-
-    return Math.max(inputs.endAge1 - inputs.currentAge1, inputs.endAge2 - inputs.currentAge2);
-}
 
 function getPortfolioPhaseLabelKeys(mode) {
     if (mode === 'solo') {
@@ -895,24 +883,7 @@ function getPortfolioPhaseLabelKeys(mode) {
     };
 }
 
-function getScenarioRate(rates, index, fallbackRate) {
-    if (Array.isArray(rates) && rates[index] !== undefined) {
-        return rates[index];
-    }
 
-    return fallbackRate;
-}
-
-function buildInflationFactors(duration, inflationRates, fallbackRate) {
-    const inflationFactors = [1];
-
-    for (let year = 1; year <= duration; year++) {
-        const rate = getScenarioRate(inflationRates, year - 1, fallbackRate);
-        inflationFactors[year] = inflationFactors[year - 1] * (1 + rate);
-    }
-
-    return inflationFactors;
-}
 
 function getExtraCostAmountForYear(currentYear, inflationRate, startYear) {
     return extraCosts.reduce((total, cost) => {
@@ -924,18 +895,6 @@ function getExtraCostAmountForYear(currentYear, inflationRate, startYear) {
     }, 0);
 }
 
-function getExtraCostAmountForOffset(offset, simulationStartYear, inflationFactors, costs = extraCosts) {
-    const currentYear = simulationStartYear + offset;
-    const inflationFactor = inflationFactors[offset] || 1;
-
-    return costs.reduce((total, cost) => {
-        if (currentYear < cost.startYear || currentYear > cost.endYear) {
-            return total;
-        }
-
-        return total + (cost.amount * inflationFactor);
-    }, 0);
-}
 
 function getChartXAxisLabel(data, index, isMobile) {
     const year = data.years[index];
@@ -994,143 +953,6 @@ function updateCashflowSummary(data, helpers = {}) {
     cashflowChartSummary.textContent = summaryParts.join('  |  ');
 }
 
-function calculateScenarioPortfolioGrowth(inputs, scenario = {}, costs = extraCosts) {
-    const householdMode = normalizeHouseholdMode(inputs.householdMode);
-    const isCouple = householdMode === 'couple';
-    const duration = getProjectionDuration(inputs);
-    const defaultAnnualReturnRate = inputs.annualReturn / 100;
-    const defaultInflationRate = inputs.inflation / 100;
-    const annualReturnRates = scenario.annualReturnRates || [];
-    const annualInflationRates = scenario.annualInflationRates || [];
-    const extraCostShocks = scenario.extraCostShocks || {};
-    const pension1Multiplier = scenario.pension1Multiplier ?? 1;
-    const pension2Multiplier = scenario.pension2Multiplier ?? 1;
-    const inflationFactors = buildInflationFactors(duration, annualInflationRates, defaultInflationRate);
-    const simulationStartYear = inputs.startYear ?? new Date().getFullYear();
-    const data = {
-        years: [],
-        ages1: [],
-        ages2: [],
-        values: [],
-        growthYears: [],
-        growthValues: [],
-        oneWorksYears: [],
-        oneWorksValues: [],
-        withdrawalYears: [],
-        withdrawalValues: [],
-        cashflowContributions: [],
-        cashflowPensions: [],
-        cashflowSpending: [],
-        cashflowExtras: [],
-        cashflowNet: [],
-        inflationFactors,
-        cashflowShortfall: [],
-        firstShortfallYear: null,
-        hasShortfall: false
-    };
-
-    let portfolioValue = inputs.currentAssets;
-    const currentYearExtraCosts = getExtraCostAmountForOffset(0, simulationStartYear, inflationFactors, costs);
-
-    const initialShortfall = Math.max(0, currentYearExtraCosts - portfolioValue);
-    data.hasShortfall = initialShortfall > 0.005;
-    data.firstShortfallYear = data.hasShortfall ? simulationStartYear : null;
-    data.cashflowShortfall.push(initialShortfall);
-    portfolioValue = Math.max(0, portfolioValue - currentYearExtraCosts);
-
-    data.years.push(simulationStartYear);
-    data.ages1.push(inputs.currentAge1);
-    data.ages2.push(isCouple ? inputs.currentAge2 : undefined);
-    data.values.push(portfolioValue);
-    data.growthYears.push(simulationStartYear);
-    data.growthValues.push(portfolioValue);
-    data.cashflowContributions.push(0);
-    data.cashflowPensions.push(0);
-    data.cashflowSpending.push(0);
-    data.cashflowExtras.push(currentYearExtraCosts);
-    data.cashflowNet.push(-currentYearExtraCosts);
-
-    for (let offset = 1; offset <= duration; offset++) {
-        const age1 = inputs.currentAge1 + offset;
-        const age2 = inputs.currentAge2 + offset;
-        const year = simulationStartYear + offset;
-        const annualReturnRate = getScenarioRate(annualReturnRates, offset - 1, defaultAnnualReturnRate);
-        const contributionFactor = inflationFactors[Math.max(0, offset - 1)] || 1;
-        const retirementFactor = inflationFactors[offset] || 1;
-        const person1Working = age1 <= inputs.retirementAge1 && age1 <= inputs.endAge1;
-        const person2Working = isCouple && age2 <= inputs.retirementAge2 && age2 <= inputs.endAge2;
-        const workerCount = Number(person1Working) + Number(person2Working);
-
-        let annualContributionThisYear = 0;
-        let totalAnnualPensionThisYear = 0;
-        let currentAnnualSpending = 0;
-
-        if (workerCount === 2) {
-            annualContributionThisYear = inputs.annualContribution * contributionFactor;
-        } else if (workerCount === 1) {
-            annualContributionThisYear = (isCouple ? inputs.annualContribution2 : inputs.annualContribution) * contributionFactor;
-        } else {
-            currentAnnualSpending = inputs.annualSpending * retirementFactor;
-        }
-
-        // Contributions are household savings from work, excluding pension income.
-        // Each retired person's pension is independent of the partner's work status.
-        if (!person1Working && age1 >= inputs.pensionAge && age1 <= inputs.endAge1) {
-            totalAnnualPensionThisYear += inputs.monthlyPension * pension1Multiplier * retirementFactor * 12;
-        }
-
-        if (isCouple && !person2Working && age2 >= inputs.pensionAge2 && age2 <= inputs.endAge2) {
-            totalAnnualPensionThisYear += inputs.monthlyPension2 * pension2Multiplier * retirementFactor * 12;
-        }
-
-        const scenarioShockThisYear = extraCostShocks[offset] || 0;
-        const extraCostThisYear = getExtraCostAmountForOffset(offset, simulationStartYear, inflationFactors, costs) + scenarioShockThisYear;
-        const netCashflow = annualContributionThisYear + totalAnnualPensionThisYear - currentAnnualSpending - extraCostThisYear;
-
-        portfolioValue = portfolioValue * (1 + annualReturnRate) + netCashflow;
-        const shortfall = Math.max(0, -portfolioValue);
-        data.cashflowShortfall.push(shortfall);
-        // Ignore sub-cent floating-point noise, but remember any funding failure.
-        if (shortfall > 0.005) {
-            data.hasShortfall = true;
-            data.firstShortfallYear ??= year;
-        }
-        portfolioValue = Math.max(0, portfolioValue);
-
-        data.years.push(year);
-        data.ages1.push(age1 <= inputs.endAge1 ? age1 : undefined);
-        data.ages2.push(isCouple && age2 <= inputs.endAge2 ? age2 : undefined);
-        data.values.push(portfolioValue);
-        data.cashflowContributions.push(annualContributionThisYear);
-        data.cashflowPensions.push(totalAnnualPensionThisYear);
-        data.cashflowSpending.push(currentAnnualSpending);
-        data.cashflowExtras.push(extraCostThisYear);
-        data.cashflowNet.push(netCashflow);
-
-        if (workerCount === 2 || (!isCouple && workerCount === 1)) {
-            data.growthYears.push(year);
-            data.growthValues.push(portfolioValue);
-        } else if (workerCount === 1) {
-            if (data.oneWorksYears.length === 0) {
-                data.oneWorksYears.push(year - 1);
-                data.oneWorksValues.push(data.values[data.values.length - 2]);
-            }
-
-            data.oneWorksYears.push(year);
-            data.oneWorksValues.push(portfolioValue);
-        } else {
-            if (data.withdrawalYears.length === 0) {
-                data.withdrawalYears.push(year - 1);
-                data.withdrawalValues.push(data.values[data.values.length - 2]);
-            }
-
-            data.withdrawalYears.push(year);
-            data.withdrawalValues.push(portfolioValue);
-        }
-    }
-
-    return data;
-}
 
 function getPercentile(values, percentile) {
     if (!values.length) {
@@ -1150,33 +972,7 @@ function getPercentile(values, percentile) {
     return sortedValues[lowerIndex] * (1 - weight) + sortedValues[upperIndex] * weight;
 }
 
-function sampleStandardNormal(random = Math.random) {
-    let u = 0;
-    let v = 0;
 
-    while (u === 0) u = random();
-    while (v === 0) v = random();
-
-    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
-}
-
-function buildRandomScenario(duration, annualReturn, inflation, returnVolatility, inflationVolatility, random = Math.random) {
-    const annualReturnRates = [];
-    const annualInflationRates = [];
-
-    for (let year = 0; year < duration; year++) {
-        const sampledReturn = (annualReturn + sampleStandardNormal(random) * returnVolatility) / 100;
-        const sampledInflation = (inflation + sampleStandardNormal(random) * inflationVolatility) / 100;
-
-        annualReturnRates.push(clamp(sampledReturn, -0.95, 1.5));
-        annualInflationRates.push(clamp(sampledInflation, -0.05, 0.2));
-    }
-
-    return {
-        annualReturnRates,
-        annualInflationRates
-    };
-}
 
 function runMonteCarloAnalysis(inputs, simulationCount, returnVolatility, inflationVolatility, showRealValues = false, options = {}) {
     const duration = getProjectionDuration(inputs);
@@ -1275,6 +1071,8 @@ function updatePortfolioSummary(mode, monteCarloAnalysis, stressDefinition, scen
 let plannerSimulationTimer;
 function updateChart(deferSimulation = false) {
     clearTimeout(plannerSimulationTimer);
+    renderWorkPlan();
+    if (typeof refreshFireSearch === "function") refreshFireSearch();
     if (typeof refreshLiveComparison === 'function') refreshLiveComparison();
     if (deferSimulation === true && getAnalysisMode() === 'monte-carlo') {
         plannerSimulationTimer = setTimeout(updateChart, 180);
@@ -1615,7 +1413,7 @@ function updateChart(deferSimulation = false) {
             labels: chartData.years,
             datasets: [
                 {
-                    label: i18next.t('cashflowContributions'),
+                    label: i18next.t(inputs.work?.enabled ? 'workIncome' : 'cashflowContributions'),
                     data: cashflowContributionData,
                     backgroundColor: 'rgba(102, 126, 234, 0.62)',
                     borderRadius: 6,

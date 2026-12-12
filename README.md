@@ -76,6 +76,18 @@ Because locale files are fetched over HTTP, opening `index.html` directly via `f
 - Saved historical extra costs retain their dates. Expired costs are excluded; ongoing recurring costs apply only to remaining years, including the current year if applicable.
 - Household spending stays unchanged after one person's end age. Pensions stop after that person's end age. The model assumes full pension indexation and does not model survivor pensions.
 
+## Gradual retirement
+
+Enter full-time monthly take-home pay for each person, then add phases in ascending age order. The first projection year is next year. A phase applies from the specified age through the last working year unless another phase starts. A blank phase salary uses full-time net pay multiplied by the work percentage, rounded to whole currency units. A manual amount overrides that estimate. A temporary 0% phase does not trigger a pension. Update the estimated pension manually.
+
+Apply salaries to replace the standard savings inputs with twelve monthly salaries minus annual household expenses. Both salaries and spending are inflation-adjusted in every projected year. Pensions and extra costs are handled separately. Saved scenarios capture applied settings, excluding uncommitted previews. Switching back restores the original savings inputs.
+
+## FIRE age and heatmap
+
+Open **When can I retire?** via the Scenarios section. The search runs locally in a web worker, using the same projected cash flows and seeded paths as the comparison. Serve the project over HTTP(S) so the worker can load. The target starts at 95%. Each person's earliest age holds the other person's age fixed. The two answers are independent and may not work together. Use the heatmap to check joint plans before applying them.
+
+The search tests each permitted last working age from current age + 1 through min(105, end age − 1). The heatmap computes five ages per axis at a time. It compares exact success counts before rounding. No shortfall may occur, including in the starting year. Changing the target reuses results. Editing inputs cancels pending work. A selected cell only updates the planner after **Apply**.
+
 ## Saved scenarios
 
 Use **Scenarios → Pin baseline** to freeze the current inputs until the page reloads. Adjust the two retirement sliders (one for solo plans) or any planner input. The table and graph update immediately, with Monte Carlo results following after a short pause. The difference in balances uses the same calendar year for all plans, targeting age 65 of the first person in the first plan, bounded by the common projection horizon. The minimum starts in the first year when everyone has stopped working.
