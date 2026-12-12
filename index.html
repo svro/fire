@@ -176,6 +176,8 @@
                             <label for="showRealValues" data-i18n="showRealValues"></label>
                             <input type="checkbox" id="showRealValues" checked>
                         </div>
+                        <a class="fire-link" id="dynLink" href="#dynamicPanel" data-i18n="dynTitle"></a>
+                        <a class="fire-link" href="#insurancePanel" id="insuranceLink" data-i18n="insuranceTitle"></a>
                         <a class="fire-link" href="#workPanel" id="workLink" data-i18n="workTitle"></a>
                         <p class="chart-card-summary" data-i18n="contributionHelp"></p>
                         <div class="analysis-panel">
@@ -184,6 +186,7 @@
                                 <select id="analysisMode">
                                     <option value="deterministic" data-i18n="analysisModeDeterministic"></option>
                                     <option value="monte-carlo" data-i18n="analysisModeMonteCarlo"></option>
+                                    <option value="historical" data-i18n="histTitle"></option>
                                     <option value="stress-bear" data-i18n="analysisModeStressBear"></option>
                                     <option value="stress-bear-5" data-i18n="analysisModeStressBear5"></option>
                                     <option value="stress-bear-10" data-i18n="analysisModeStressBear10"></option>
@@ -191,6 +194,38 @@
                                     <option value="stress-extra-cost" data-i18n="analysisModeStressExtraCost"></option>
                                     <option value="stress-pension" data-i18n="analysisModeStressPension"></option>
                                 </select>
+                            </div>
+                            <div id="histPanel" hidden>
+                                <div class="field-group">
+                                    <label for="histYear" data-i18n="histYear"></label>
+                                    <select id="histYear"></select>
+                                </div>
+                                <div id="histPresets">
+                                    <button type="button" data-year="1929">1929</button>
+                                    <button type="button" data-year="1973">1973</button>
+                                    <button type="button" data-year="2000">2000</button>
+                                    <button type="button" data-year="2008">2008</button>
+                                    <button type="button" data-year="2022">2022</button>
+                                </div>
+                                <div class="field-group">
+                                    <label for="histStocks" data-i18n="histStocks"></label>
+                                    <input id="histStocks" type="number" min="0" max="100" step="1" required inputmode="numeric">
+                                    <small id="histBonds"></small>
+                                </div>
+                                <label class="insurance-toggle"><input id="histRetired" type="checkbox"><span data-i18n="histRetired"></span></label>
+                                <p id="histCoverage" role="status"></p>
+                                <strong id="histStats"></strong>
+                                <details>
+                                    <summary data-i18n="histAll"></summary>
+                                    <p class="scenario-note" data-i18n="histLegend"></p>
+                                    <div id="histWindows"></div>
+                                </details>
+                                <p class="scenario-note" data-i18n="histNote"></p>
+                                <div class="hist-links">
+                                    <a href="https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/histretSP.html" target="_blank" rel="noopener noreferrer">NYU Stern</a> ·
+                                    <a href="https://fred.stlouisfed.org/series/CPIAUCNS" target="_blank" rel="noopener noreferrer">BLS / FRED</a>
+                                </div>
+                                <p id="histError" role="alert"></p>
                             </div>
                             <div class="analysis-advanced-settings" id="analysisAdvancedSettings">
                                 <div class="slider-group-sameline">
@@ -232,6 +267,26 @@
                 </div>
             </div>
         </div>
+        <section class="scenarios-panel" id="dynamicPanel">
+            <details id="dynPanel">
+                <summary><span data-i18n="dynTitle"></span><small id="dynBadge"></small></summary>
+                <p class="scenario-note" data-i18n="dynIntro"></p>
+                <label class="insurance-toggle"><input id="dynEnabled" type="checkbox"><span data-i18n="dynEnable"></span></label>
+                <div id="dynBody" hidden>
+                    <div class="dyn-fields">
+                        <label class="field-group"><span data-i18n="dynTrigger"></span><input id="dynTrigger" type="number" inputmode="numeric" min="1" max="100" required></label>
+                        <label class="field-group"><span data-i18n="dynCut"></span><input id="dynCut" type="number" inputmode="numeric" min="1" max="100" required></label>
+                        <label class="field-group"><span id="dynCurrency"></span><input id="dynFloor" type="number" inputmode="numeric" min="0" max="1000000" required></label>
+                    </div>
+                    <p class="scenario-note" id="dynBudget"></p>
+                    <div id="dynResults" aria-live="polite"></div>
+                    <p id="dynDates"></p>
+                    <p class="scenario-note" data-i18n="dynExplain"></p>
+                    <button id="dynMC" class="scenario-primary" type="button" data-i18n="dynMC"></button>
+                </div>
+                <p role="alert" id="dynError"></p>
+            </details>
+        </section>
         <section class="scenarios-panel" id="workPanel">
             <details id="workDetails">
                 <summary><span data-i18n="workTitle"></span><small id="workBadge"></small></summary>
@@ -247,6 +302,16 @@
                     </div>
                     <p class="scenario-note" id="workMessage" role="status"></p>
                 </form>
+            </details>
+        </section>
+        <section class="scenarios-panel" id="insurancePanel">
+            <details id="insuranceDetails">
+                <summary><span data-i18n="insuranceTitle"></span><small id="insuranceBadge"></small></summary>
+                <p class="scenario-note" data-i18n="insuranceIntro"></p>
+                <div id="insurancePeople"></div>
+                <p id="insuranceTotal" role="status"></p>
+                <p class="scenario-note" data-i18n="insuranceHelp"></p>
+                <p id="insuranceError" role="alert"></p>
             </details>
         </section>
         <section class="scenarios-panel" id="scenarios" aria-labelledby="scenariosHeading">
@@ -321,7 +386,11 @@
         </footer>
     </div>
     <script src="projection.js"></script>
+    <script src="dynamic.js"></script>
+    <script src="insurance.js"></script>
     <script src="work.js"></script>
+    <script src="historical-data.js"></script>
+    <script src="history.js"></script>
     <script src="script.js"></script>
     <script src="scenarios.js"></script>
     <script src="fire-search.js"></script>

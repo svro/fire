@@ -1209,3 +1209,52 @@ table {
     #workBadge:empty { display: none; }
     #workPanel summary { gap: 8px; justify-content: space-between; }
 }
+
+#insurancePanel { scroll-margin-top: 16px; }
+#insurancePanel summary { justify-content: flex-start; gap: 10px; }
+#insuranceBadge { margin-left: auto; color: var(--accent); }
+#insurancePeople { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,360px),1fr)); gap: 14px; align-items: start; }
+.insurance-person { background: var(--surface-muted); border: 1px solid var(--border); padding: 10px 14px; border-radius: 16px; min-width: 0; }
+.insurance-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; margin: 8px 0; }
+.insurance-fields label { font-size: .84rem; font-weight: 600; color: var(--accent-strong); min-width: 0; }
+.insurance-fields label:nth-child(n+3), .insurance-period { grid-column: 1 / -1; }
+.insurance-fields select, .insurance-fields input[type=number] { width: 100%; margin-top: 5px; background: white; color: var(--text); font: inherit; font-size: 16px; font-weight: 400; min-height: 44px; padding: 6px; border: 1px solid var(--border-strong); border-radius: 9px; }
+.insurance-toggle { display: flex; align-items: center; min-height: 44px; gap: 10px; font-weight: 650; cursor: pointer; }
+.insurance-toggle input { width: 20px; height: 20px; accent-color: var(--accent); }
+.insurance-period { font-size: .85rem; color: var(--accent); }
+#insuranceTotal { padding: 12px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-strong); margin-top: 12px; font-weight: 650; }
+#insuranceError { color: #983d35; }
+#insuranceLink { margin-right: 14px; }
+@media (max-width: 450px) { .insurance-fields { grid-template-columns: minmax(0,1fr); } }
+
+#histPanel:not([hidden]) { display: grid; min-width: 0; gap: 12px; font-size: .88rem; line-height: 1.45; }
+#histPanel > *, #histPanel .field-group { min-width: 0; }
+#histPanel button { min-height: 44px; border-radius: 9px; font: inherit; font-weight: 600; cursor: pointer; color: var(--accent-strong); border: 1px solid var(--border-strong); background: white; }
+#histPanel button:hover, #histPanel button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent); }
+#histPresets, #histWindows { display: grid; grid-template-columns: repeat(auto-fit,minmax(60px,1fr)); gap: 5px; }
+#histWindows { grid-template-columns: repeat(auto-fit,minmax(75px,1fr)); max-height: 245px; overflow-y: auto; }
+#histPanel .hist-pass { background: #d3efe3; }
+#histPanel .hist-fail { background: #fae2dc; color: #863d2e; }
+#histStats { background: var(--accent-soft); padding: 12px; border-radius: 10px; color: var(--accent-strong); }
+#histPanel summary { font-size: .91rem; }
+#histPanel .scenario-note { margin: 0; }
+.hist-links a { color: var(--accent); }
+#histError:empty { display: none; }
+
+#dynLink { margin-right: 14px; }
+#dynPanel summary { justify-content: flex-start; gap: 10px; }
+#dynBadge { margin-left: auto; color: var(--accent); }
+.dyn-fields, #dynResults { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(min(100%,205px),1fr)); margin: 12px 0; }
+.dyn-fields label { min-width: 0; font-size: .85rem; font-weight: 600; align-content: end; }
+.dyn-fields input[type=number] { font-size: 16px; }
+#dynBudget { color: var(--accent-strong); font-weight: 600; }
+#dynResults div { display: grid; align-content: space-between; gap: 8px; padding: 14px; border-radius: 14px; background: var(--surface-muted); color: var(--muted); font-size: .83rem; }
+#dynResults div:nth-child(2) { background: var(--accent-soft); }
+#dynResults strong { color: var(--accent-strong); font-size: 1.03rem; font-variant-numeric: tabular-nums; }
+#dynDates { font-size: .86rem; line-height: 1.5; }
+#dynError { color: #983d35; }
+@media (max-width: 540px) {
+    #dynResults { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px; }
+    #dynResults div { padding: 9px; overflow-wrap: anywhere; }
+    #dynResults strong { font-size: .9rem; }
+}

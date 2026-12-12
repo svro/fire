@@ -740,7 +740,7 @@ function getAnalysisMode() {
         'stress-bear-10',
         'stress-inflation',
         'stress-extra-cost',
-        'stress-pension'
+        'stress-pension', 'historical'
     ]);
 
     return analysisModeSelect && allowedModes.has(analysisModeSelect.value)
@@ -847,6 +847,8 @@ function getSimulationInputs() {
     return {
         householdMode: mode,
         work: workPlan,
+        insurance: insurancePlan,
+        dynamic: dynamicPlan,
         currentAge1: parseInt(currentAge1Slider.value, 10),
         retirementAge1: parseInt(retirementAge1Slider.value, 10),
         endAge1: parseInt(endAge1Slider.value, 10),
@@ -978,11 +980,18 @@ function runMonteCarloAnalysis(inputs, simulationCount, returnVolatility, inflat
     const duration = getProjectionDuration(inputs);
     const yearlyValues = Array.from({ length: duration + 1 }, () => []);
     let successCount = 0;
+    let fixedWins = 0, cutYears = 0, cuts = 0;
+    const fixed = inputs.dynamic?.enabled ? { ...inputs, dynamic: null } : null;
 
     for (let simulation = 0; simulation < simulationCount; simulation++) {
         const scenario = buildRandomScenario(options.pathLength ?? duration, inputs.annualReturn, inputs.inflation, returnVolatility, inflationVolatility, options.random);
         const result = calculateScenarioPortfolioGrowth(inputs, scenario, options.costs);
 
+        if (fixed) {
+            if (calculateScenarioPortfolioGrowth(fixed, scenario, options.costs, true)) fixedWins++;
+            cutYears += result.reducedYears.length;
+            cuts += result.realCuts;
+        }
         if (!result.hasShortfall) {
             successCount++;
         }
@@ -1001,6 +1010,9 @@ function runMonteCarloAnalysis(inputs, simulationCount, returnVolatility, inflat
         p10,
         p50,
         p90,
+        fixedRate: fixed && simulationCount ? fixedWins / simulationCount : null,
+        meanCutYears: simulationCount ? cutYears / simulationCount : 0,
+        meanCuts: simulationCount ? cuts / simulationCount : 0,
         successRate: simulationCount > 0 ? successCount / simulationCount : 0,
         finalP10: p10[p10.length - 1] || 0,
         finalP50: p50[p50.length - 1] || 0,
@@ -1081,9 +1093,12 @@ function updateChart(deferSimulation = false) {
     const inputs = getSimulationInputs();
     const analysisMode = getAnalysisMode();
     const deterministicData = calculateScenarioPortfolioGrowth(inputs);
-    const stressDefinition = analysisMode.startsWith('stress-')
+    renderInsurance(inputs, deterministicData);
+    const historical = analysisMode === 'historical' ? historicalDefinition(inputs) : null;
+    renderHistory(inputs, historical);
+    const stressDefinition = historical ?? (analysisMode.startsWith('stress-')
         ? getStressScenarioDefinition(analysisMode, inputs)
-        : null;
+        : null);
     const scenarioData = stressDefinition
         ? calculateScenarioPortfolioGrowth(inputs, stressDefinition.scenario)
         : deterministicData;
@@ -1097,6 +1112,7 @@ function updateChart(deferSimulation = false) {
             { random: seededScenarioRandom(), pathLength: 110 })
         : null;
 
+    renderDynamic(inputs, scenarioData, monteCarloAnalysis, stressDefinition?.scenario, showRealValues);
     if (portfolioChart) {
         portfolioChart.destroy();
     }
@@ -1222,6 +1238,8 @@ function updateChart(deferSimulation = false) {
                 label: i18next.t(stressDefinition.lineLabelKey),
                 data: stressPortfolioData,
                 borderColor: stressDefinition.color,
+                ...(historical ? { segment: { borderDash: ctx =>
+                    ctx.p1DataIndex <= historical.skip || ctx.p1DataIndex > historical.skip + historical.used ? [3, 5] : [] } } : {}),
                 backgroundColor: 'rgba(0, 0, 0, 0)',
                 borderWidth: 3,
                 pointRadius: 0,
@@ -1340,7 +1358,7 @@ function updateChart(deferSimulation = false) {
                     callbacks: {
                         title: function(contexts) {
                             const idx = contexts[0].dataIndex;
-                            return `${chartData.years[idx]}`;
+                            return historyTooltip(historical, idx, chartData.years[idx]);
                         },
                         label: function(context) {
                             const idx = context.dataIndex;
@@ -1444,6 +1462,14 @@ function updateChart(deferSimulation = false) {
                     borderSkipped: false,
                     stack: 'cashflow'
                 },
+                ...(chartData.cashflowInsurance.some(value => value > 0) ? [{
+                    label: i18next.t('insuranceTitle'),
+                    data: chartData.cashflowInsurance.map((value, i) => -applyInflationAdjustment(value, chartData.years[i])),
+                    backgroundColor: '#8057a5',
+                    borderRadius: 6,
+                    borderSkipped: false,
+                    stack: 'cashflow'
+                }] : []),
                 {
                     type: 'line',
                     label: i18next.t('cashflowNet'),
@@ -1495,7 +1521,7 @@ function updateChart(deferSimulation = false) {
                     callbacks: {
                         title: function(contexts) {
                             const idx = contexts[0].dataIndex;
-                            return `${chartData.years[idx]}`;
+                            return historyTooltip(historical, idx, chartData.years[idx]);
                         },
                         label: function(context) {
                             return `${context.dataset.label}: ${formatCurrencyAmount(context.parsed.y)}`;
@@ -1863,7 +1889,7 @@ document.addEventListener("DOMContentLoaded", function() {
     }
 
     const savedAnalysisMode = localStorage.getItem(ANALYSIS_MODE_STORAGE_KEY);
-    if (new Set(['deterministic', 'monte-carlo', 'stress-bear', 'stress-bear-5', 'stress-bear-10', 'stress-inflation', 'stress-extra-cost', 'stress-pension']).has(savedAnalysisMode)) {
+    if (new Set(['deterministic', 'monte-carlo', 'stress-bear', 'stress-bear-5', 'stress-bear-10', 'stress-inflation', 'stress-extra-cost', 'stress-pension', 'historical']).has(savedAnalysisMode)) {
         analysisModeSelect.value = savedAnalysisMode;
     }
 

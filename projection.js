@@ -1,3 +1,22 @@
+// Age bounds are inclusive. Age at retirement denotes the last working year.
+function insurancePeriod(inputs, person) {
+    const policy = inputs.insurance?.[person - 1];
+    if (!policy?.enabled || (person === 2 && inputs.householdMode !== 'couple')) return null;
+    const age = inputs['currentAge' + person];
+    const start = policy.start === 'stop' ? inputs['retirementAge' + person] + 1 : policy.from;
+    const pension = person === 1 ? inputs.pensionAge : inputs.pensionAge2;
+    const last = policy.end === 'pension' ? pension - 1 : policy.end === 'age' ? policy.to : 110;
+    const first = Math.max(age + 1, start);
+    const end = Math.min(inputs['endAge' + person], last);
+    if (first > end) return null;
+    return { first, end, annual: policy.amount * policy.frequency, indexed: policy.indexed };
+}
+
+function insuranceDue(period, age, factor) {
+    if (!period || age < period.first || age > period.end) return 0;
+    return period.annual * (period.indexed ? factor : 1);
+}
+
 // A phase begins in the projection year in which the specified age is reached.
 function workIncome(person, age) {
     let monthly = person.salary;
@@ -57,10 +76,16 @@ function getExtraCostAmountForOffset(offset, simulationStartYear, inflationFacto
     }, 0);
 }
 
+function flexibleBudget(annual, rule) {
+    return Math.min(annual, Math.max(rule.floor * 12, annual * (100 - rule.cut) / 100));
+}
+
 function calculateScenarioPortfolioGrowth(inputs, scenario = {}, costs = extraCosts, checkOnly = false) {
     const householdMode = normalizeHouseholdMode(inputs.householdMode);
     const isCouple = householdMode === 'couple';
     const duration = getProjectionDuration(inputs);
+    const policy1 = insurancePeriod(inputs, 1);
+    const policy2 = insurancePeriod(inputs, 2);
     const defaultAnnualReturnRate = inputs.annualReturn / 100;
     const defaultInflationRate = inputs.inflation / 100;
     const annualReturnRates = scenario.annualReturnRates || [];
@@ -84,7 +109,10 @@ function calculateScenarioPortfolioGrowth(inputs, scenario = {}, costs = extraCo
         cashflowContributions: [],
         cashflowPensions: [],
         cashflowSpending: [],
+        reducedYears: [],
+        realCuts: 0,
         cashflowExtras: [],
+        cashflowInsurance: [0],
         cashflowNet: [],
         inflationFactors,
         cashflowShortfall: [],
@@ -92,6 +120,11 @@ function calculateScenarioPortfolioGrowth(inputs, scenario = {}, costs = extraCo
         hasShortfall: false
     };
 
+    // Invested market index, excluding household deposits and withdrawals.
+    let realIndex = 1;
+    let peak = 1;
+    const rule = inputs.dynamic?.enabled ? inputs.dynamic : null;
+    const reduced = rule ? flexibleBudget(inputs.annualSpending, rule) : inputs.annualSpending;
     let portfolioValue = inputs.currentAssets;
     const currentYearExtraCosts = scenario.expenses?.[0] ?? getExtraCostAmountForOffset(0, simulationStartYear, inflationFactors, costs);
 
@@ -144,6 +177,20 @@ function calculateScenarioPortfolioGrowth(inputs, scenario = {}, costs = extraCo
             currentAnnualSpending = inputs.annualSpending * retirementFactor;
         }
 
+        if (rule) {
+            // Use only returns known at the beginning of this year. Never compound the cut.
+            if (!workerCount && reduced < inputs.annualSpending &&
+                realIndex <= peak * (1 - rule.trigger / 100) + peak * 1e-12) {
+                currentAnnualSpending = reduced * retirementFactor;
+                if (!checkOnly) {
+                    data.reducedYears.push(year);
+                    data.realCuts += inputs.annualSpending - reduced;
+                }
+            }
+            realIndex *= (1 + annualReturnRate) * contributionFactor / retirementFactor;
+            peak = Math.max(peak, realIndex);
+        }
+
         // Neither income mode includes pension payments in contributions.
         // Each retired person's pension is independent of the partner's work status.
         if (!person1Working && age1 >= inputs.pensionAge && age1 <= inputs.endAge1) {
@@ -156,7 +203,9 @@ function calculateScenarioPortfolioGrowth(inputs, scenario = {}, costs = extraCo
 
         const scenarioShockThisYear = extraCostShocks[offset] || 0;
         const extraCostThisYear = (scenario.expenses?.[offset] ?? getExtraCostAmountForOffset(offset, simulationStartYear, inflationFactors, costs)) + scenarioShockThisYear;
-        const netCashflow = annualContributionThisYear + totalAnnualPensionThisYear - currentAnnualSpending - extraCostThisYear;
+        // Keep this separate from cached extra costs: the heatmap varies both stop ages.
+        const premium = insuranceDue(policy1, age1, retirementFactor) + insuranceDue(policy2, age2, retirementFactor);
+        const netCashflow = annualContributionThisYear + totalAnnualPensionThisYear - currentAnnualSpending - extraCostThisYear - premium;
 
         portfolioValue = portfolioValue * (1 + annualReturnRate) + netCashflow;
         const shortfall = Math.max(0, -portfolioValue);
@@ -181,6 +230,7 @@ function calculateScenarioPortfolioGrowth(inputs, scenario = {}, costs = extraCo
         data.cashflowPensions.push(totalAnnualPensionThisYear);
         data.cashflowSpending.push(currentAnnualSpending);
         data.cashflowExtras.push(extraCostThisYear);
+        data.cashflowInsurance.push(premium);
         data.cashflowNet.push(netCashflow);
 
         if (workerCount === 2 || (!isCouple && workerCount === 1)) {

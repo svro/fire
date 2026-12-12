@@ -27,8 +27,8 @@ function captureScenario(name, id = `${Date.now()}-${Math.random().toString(36).
     return {
         id, name: name.trim().slice(0, 60), version: 1, savedAt: new Date().toISOString(),
         startYear: new Date().getFullYear(), controls, householdMode: getHouseholdMode(),
-        currency: getCurrency(), analysisMode: getAnalysisMode(), showRealValues: showRealValuesCheckbox.checked,
-        chartView: activeChartView, work: scenarioClone(workPlan), costs: scenarioClone(extraCosts), selected: true
+        currency: getCurrency(), historical: { ...historySettings }, analysisMode: getAnalysisMode(), showRealValues: showRealValuesCheckbox.checked,
+        chartView: activeChartView, work: scenarioClone(workPlan), insurance: scenarioClone(insurancePlan), dynamic: { ...dynamicPlan }, costs: scenarioClone(extraCosts), selected: true
     };
 }
 
@@ -37,8 +37,11 @@ function validateSavedScenario(plan) {
         || typeof plan.name !== 'string' || !plan.name.trim() || plan.name.length > 60
         || !Number.isInteger(plan.startYear) || plan.startYear < 2000 || plan.startYear > 2200
         || !['solo', 'couple'].includes(plan.householdMode) || !supportedCurrencies.includes(plan.currency)
-        || !['deterministic', 'monte-carlo', 'stress-bear', 'stress-bear-5', 'stress-bear-10', 'stress-inflation', 'stress-extra-cost', 'stress-pension'].includes(plan.analysisMode)
+        || !['deterministic', 'monte-carlo', 'stress-bear', 'stress-bear-5', 'stress-bear-10', 'stress-inflation', 'stress-extra-cost', 'stress-pension', 'historical'].includes(plan.analysisMode)
+        || (plan.historical !== undefined && !validHistory(plan.historical))
         || typeof plan.showRealValues !== 'boolean' || !['portfolio', 'cashflow'].includes(plan.chartView)
+        || (plan.dynamic !== undefined && !validDynamic(plan.dynamic))
+        || (plan.insurance !== undefined && !validInsurance(plan.insurance))
         || (plan.work !== undefined && !validWorkPlan(plan.work))
         || !plan.controls || !Array.isArray(plan.costs) || plan.costs.length > 200) return false;
     for (const [key, [min, max]] of Object.entries(SCENARIO_FIELDS)) {
@@ -109,18 +112,25 @@ function restoreNamedScenario(plan) {
     extraCosts = scenarioClone(plan.costs);
     workPlan = scenarioClone(plan.work ?? emptyWorkPlan());
     workDraft = null;
+    insurancePlan = scenarioClone(plan.insurance ?? emptyInsurance());
+    insuranceViewKey = null;
+    dynamicPlan = { ...(plan.dynamic ?? defaultDynamic()) };
     householdMode = plan.householdMode;
     displayCurrency = plan.currency;
+    historySettings = { ...(plan.historical ?? defaultHistory()) };
     analysisModeSelect.value = plan.analysisMode;
     showRealValuesCheckbox.checked = Boolean(plan.showRealValues);
     activeChartView = plan.chartView === 'cashflow' ? 'cashflow' : 'portfolio';
     let persisted = true;
     try {
         for (const [key, value] of Object.entries(plan.controls)) localStorage.setItem(key, String(value));
+        localStorage.setItem(DYNAMIC_KEY, JSON.stringify(dynamicPlan));
+        localStorage.setItem(INSURANCE_KEY, JSON.stringify(insurancePlan));
         localStorage.setItem(WORK_KEY, JSON.stringify(workPlan));
         localStorage.setItem(EXTRA_COSTS_STORAGE_KEY, JSON.stringify(extraCosts));
         localStorage.setItem(HOUSEHOLD_MODE_STORAGE_KEY, householdMode);
         localStorage.setItem(CURRENCY_STORAGE_KEY, displayCurrency);
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(historySettings));
         localStorage.setItem(ANALYSIS_MODE_STORAGE_KEY, getAnalysisMode());
         localStorage.setItem(SHOW_REAL_VALUES_STORAGE_KEY, String(showRealValuesCheckbox.checked));
         localStorage.setItem(CHART_VIEW_STORAGE_KEY, activeChartView);
@@ -132,7 +142,7 @@ function restoreNamedScenario(plan) {
 
 
 function simulatePlan(plan) {
-    const inputs = { ...plan.controls, work: plan.work, annualReturn: plan.controls.portfolioReturns,
+    const inputs = { ...plan.controls, work: plan.work, insurance: plan.insurance, dynamic: plan.dynamic, annualReturn: plan.controls.portfolioReturns,
         householdMode: plan.householdMode, startYear: plan.startYear };
     return runMonteCarloAnalysis(inputs, plan.controls.simulationCount,
         plan.controls.returnVolatility, plan.controls.inflationVolatility, true,
@@ -140,7 +150,7 @@ function simulatePlan(plan) {
 }
 
 function calculateSavedScenario(plan, simulate = true) {
-    const inputs = { ...plan.controls, work: plan.work, annualReturn: plan.controls.portfolioReturns,
+    const inputs = { ...plan.controls, work: plan.work, insurance: plan.insurance, dynamic: plan.dynamic, annualReturn: plan.controls.portfolioReturns,
         householdMode: plan.householdMode, startYear: plan.startYear };
     const base = calculateScenarioPortfolioGrowth(inputs, {}, plan.costs);
     const realValues = base.values.map((value, index) => value / base.inflationFactors[index]);
@@ -244,7 +254,7 @@ function comparisonPlans() {
 
 // Cache by financial inputs only. A rename or a change of view does not change the projection.
 function comparisonResult(plan) {
-    const key = JSON.stringify([plan.controls, plan.work, plan.costs, plan.householdMode, plan.startYear]);
+    const key = JSON.stringify([plan.controls, plan.dynamic, plan.insurance, plan.work, plan.costs, plan.householdMode, plan.startYear]);
     if (!scenarioResultCache.has(key)) {
         if (scenarioResultCache.size >= SCENARIO_LIMIT + 2) scenarioResultCache.delete(scenarioResultCache.keys().next().value);
         scenarioResultCache.set(key, calculateSavedScenario(plan, false));
@@ -280,6 +290,9 @@ function renderScenarioComparison() {
         ['scenarioShortfall', r => r.base.firstShortfallYear ?? scenarioText('scenarioNoShortfall')]
     ];
     const extra = [
+        ['dynTitle', (r, p) => p.dynamic?.enabled ? scenarioText('dynRule', p.dynamic) + ' · ' + money(flexibleBudget(p.controls.annualSpending, p.dynamic) / 12, p) : scenarioText('dynFixed')],
+        ['dynYears', r => r.mc ? r.mc.meanCutYears.toLocaleString(getNumberLocale(), { maximumFractionDigits: 1 }) : '…'],
+        ['insuranceTotal', (r, p) => money(realInsuranceTotal(r.base), p)],
         ['workTitle', (r, p) => describeWorkPlan(p)],
         ['scenarioHorizon', r => r.base.years[0] + '–' + r.base.years.at(-1)],
         ['scenarioPension1', (r, p) => pension(r.pension1, p)],

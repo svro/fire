@@ -76,6 +76,24 @@ Because locale files are fetched over HTTP, opening `index.html` directly via `f
 - Saved historical extra costs retain their dates. Expired costs are excluded; ongoing recurring costs apply only to remaining years, including the current year if applicable.
 - Household spending stays unchanged after one person's end age. Pensions stop after that person's end age. The model assumes full pension indexation and does not model survivor pensions.
 
+## Dynamic withdrawals
+
+Optional and disabled by default. After the last working year, compare the prior year-end real investment index against its running peak from the start of the projection. The index excludes deposits and withdrawals. A drawdown at or above the threshold (default 15%) reduces the regular spending budget for that year (default 10%). The monthly floor defaults to zero. A floor above planned spending prevents cuts without raising the budget. The reduction never compounds and ends when the prior drawdown is below the threshold. Insurance, extra costs and pension payments are unaffected.
+
+Monte Carlo evaluates both budgets on identical paths. Cut years and cumulative real budget reductions are averaged over all paths, including failures and paths without cuts. These describe planned budgets, not realised purchases. The heatmap uses the active strategy.
+
+## Historical simulation
+
+Under Analysis, select Historical simulation. Choose the first year and the percentage in US stocks. The remainder is held in 10-year US Treasuries, rebalanced annually. The simulation applies the historical sequence to the first projected year or the first year after both people finish working. Calendar-linked costs, income, pensions and insurance stay on the planner timeline. Outside the historical segment the planner uses its own return and inflation assumptions. No wrapping or extrapolation of missing data.
+
+The rolling count uses only complete overlapping samples for the selected segment. A shortfall at any point in the plan, even before the historical segment, fails that sample. This descriptive count is not a forecast. The comparison and heatmap continue to use their normal models. No FX translation, investment fees or tax on returns is applied.
+
+Annual US data 1928–2025 is bundled locally in historical-data.js. Sources are [Aswath Damodaran, NYU Stern](https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/histretSP.html) for stock total returns including dividends and 10-year Treasury returns, and [BLS CPI-U via FRED](https://fred.stlouisfed.org/series/CPIAUCNS) for unadjusted December-to-December price changes. Annual inflation percentages are rounded to five decimal places.
+
+## Health insurance
+
+Optional per-person premiums use the selected currency. Enter only extra costs outside the existing budget. For family coverage enter the premium once. The default period starts after the last working year and excludes pension age, independent of pension income. Custom ages are inclusive and can cover a career break or continue after pension age. Each period is limited to the person's own projection horizon. Monthly and quarterly premiums are annualised for full projected years. Indexed premiums follow each simulation's inflation path. Fixed premiums stay nominal. Totals are expressed in base-year purchasing power. No jurisdiction-specific rates or entitlements are assumed.
+
 ## Gradual retirement
 
 Enter full-time monthly take-home pay for each person, then add phases in ascending age order. The first projection year is next year. A phase applies from the specified age through the last working year unless another phase starts. A blank phase salary uses full-time net pay multiplied by the work percentage, rounded to whole currency units. A manual amount overrides that estimate. A temporary 0% phase does not trigger a pension. Update the estimated pension manually.

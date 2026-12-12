@@ -11,6 +11,8 @@ function createMockElement(overrides = {}) {
         textContent: '',
         innerText: '',
         innerHTML: '',
+        append(...nodes) { this.children = (this.children || []).concat(nodes); },
+        replaceChildren(...children) { this.children = children; },
         dataset: {},
         style: {},
         classList: {
@@ -41,11 +43,11 @@ function createMockElement(overrides = {}) {
 
 function loadSimulationApi(storedValues = {}) {
     const scriptPath = path.join(__dirname, '..', 'script.js');
-    const source = fs.readFileSync(path.join(__dirname, '..', 'projection.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'work.js'), 'utf8') + '\n' + fs.readFileSync(scriptPath, 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'scenarios.js'), 'utf8') + `
+    const source = fs.readFileSync(path.join(__dirname, '..', 'projection.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'work.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'insurance.js'), 'utf8') + '\n' + ['dynamic.js', 'historical-data.js', 'history.js'].map(file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')).join('\n') + '\n' + fs.readFileSync(scriptPath, 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'scenarios.js'), 'utf8') + `
 globalThis.__testExports = {
     calculateScenarioPortfolioGrowth,
     getProjectionDuration,
-    getStressScenarioDefinition,
+    getStressScenarioDefinition, historyPath, historicalWindows,
     runMonteCarloAnalysis,
     buildInflationFactors,
     getPercentile,
@@ -94,6 +96,7 @@ globalThis.__testExports = {
     };
 
     const document = {
+        createElement() { return createMockElement(); },
         documentElement: { lang: 'en' },
         getElementById(id) {
             return getElement(id);
@@ -1084,4 +1087,172 @@ test('heatmap re-evaluates work phases when changing the last working age', () =
     const search = searchForTest({ inputs, costs: [], count: 4, volatility: 0, inflationVolatility: 0 });
     const result = search({ rows: [31, 32, 33], columns: [31, 32] });
     assert.deepEqual(plain(result.grid), [[0, 0], [0, 4], [4, 4]]);
+});
+
+function insurancePolicy(overrides = {}) {
+    return { enabled: true, amount: 10, frequency: 12, indexed: true,
+        start: 'stop', end: 'pension', from: 55, to: 64, ...overrides };
+}
+
+test('premiums start after each last working year and end before pension age even without pension income', () => {
+    const api = loadSimulationApi();
+    const inputs = { ...createBaseInputs(), pensionAge: 34, pensionAge2: 33,
+        insurance: [insurancePolicy(), insurancePolicy({ amount: 21.25, frequency: 4 })] };
+    const result = api.calculateScenarioPortfolioGrowth(inputs);
+    assert.deepEqual(plain(result.cashflowInsurance), [0, 0, 85, 120, 0]);
+    assert.deepEqual(plain(result.cashflowNet), [0, 100, -35, -200, -80]);
+    assert.deepEqual(plain(result.cashflowExtras), [0, 0, 0, 0, 0]);
+    const solo = api.calculateScenarioPortfolioGrowth({ ...inputs, householdMode: 'solo' });
+    assert.deepEqual(plain(solo.cashflowInsurance), [0, 0, 0, 120, 0]);
+});
+
+test('custom inclusive ages, inflation shocks, and a fixed premium through the individual horizon', () => {
+    const api = loadSimulationApi();
+    const inputs = { ...createBaseInputs(), endAge2: 33, work: gradualWork(),
+        insurance: [insurancePolicy({ start: 'age', from: 31, end: 'age', to: 32, frequency: 1 }),
+            insurancePolicy({ indexed: false, end: 'end' })] };
+    const result = api.calculateScenarioPortfolioGrowth(inputs, { annualInflationRates: [0.1, 0.1] });
+    assertArrayAlmostEqual(result.cashflowInsurance, [0, 11, 132.1, 120, 0]);
+    inputs.insurance[0].to = 30;
+    inputs.insurance[1].enabled = false;
+    assert.deepEqual(plain(api.calculateScenarioPortfolioGrowth(inputs).cashflowInsurance), [0,0,0,0,0]);
+});
+
+test('premium follows the tested stop age in heatmap, including an otherwise fully funded plan', () => {
+    const inputs = { ...createBaseInputs(), householdMode: 'solo', currentAssets: 120, annualSpending: 0,
+        annualContribution: 0, startYear: 2026, insurance: [insurancePolicy(), insurancePolicy()] };
+    const search = searchForTest({ inputs, costs: [], count: 4, volatility: 0, inflationVolatility: 0 });
+    assert.deepEqual(plain(search({ rows: [31, 32, 33], columns: [0] }).grid), [[0], [0], [4]]);
+    const api = loadSimulationApi();
+    assert.equal(api.runMonteCarloAnalysis(inputs, 4, 0, 0).successRate, 0);
+});
+
+test('policies survive saved snapshots, invalidate comparison cache and reset for legacy plans', () => {
+    const api = loadSimulationApi();
+    const plan = savedPlan({ insurance: [insurancePolicy(), insurancePolicy()] });
+    assert.ok(api.restoreNamedScenario(plan));
+    assert.deepEqual(plain(api.captureScenario('Copy').insurance), plan.insurance);
+    const before = api.comparisonResult(plan);
+    plan.insurance[0].amount = 999;
+    assert.notEqual(api.comparisonResult(plan), before);
+    plan.insurance[0].amount = -1;
+    assert.equal(api.validateSavedScenario(plan), false);
+    assert.ok(api.restoreNamedScenario(savedPlan()));
+    assert.equal(api.getInputs().insurance.some(policy => policy.enabled), false);
+});
+
+test('historical returns include dividends, weighted bonds and December CPI, with no cycling', () => {
+    const api = loadSimulationApi();
+    const inputs = { ...createBaseInputs(), annualReturn: 5, inflation: 2, endAge1: 40 };
+    const settings = { year: 2008, stocks: 60, retired: false };
+    const path = api.historyPath(inputs, settings);
+    assertAlmostEqual(path.scenario.annualReturnRates[0], (-36.55 * .6 + 20.10 * .4) / 100);
+    assertAlmostEqual(path.scenario.annualInflationRates[0], .0009141);
+    const recent = api.historyPath(inputs, { ...settings, year: 2022, stocks: 100 });
+    assert.equal(recent.used, 4);
+    assert.equal(recent.scenario.annualReturnRates.length, 4);
+    const data = api.calculateScenarioPortfolioGrowth(inputs, recent.scenario);
+    assertAlmostEqual(data.inflationFactors[5] / data.inflationFactors[4], 1.02);
+    assertAlmostEqual(data.values[5], data.values[4] * 1.05 + data.cashflowNet[5]);
+});
+
+test('historical retirement starts after last worker and keeps calendar-linked costs', () => {
+    const api = loadSimulationApi();
+    const inputs = { ...createBaseInputs(), startYear: 2030, annualReturn: 3, inflation: 0 };
+    const settings = { year: 1929, stocks: 100, retired: true };
+    const path = api.historyPath(inputs, settings);
+    assert.equal(path.skip, 2);
+    assertArrayAlmostEqual(path.scenario.annualReturnRates, [.03,.03,-.083,-.2512]);
+    const data = api.calculateScenarioPortfolioGrowth(inputs, path.scenario, [{ amount: 10, startYear: 2033, endYear: 2033 }]);
+    assertAlmostEqual(data.cashflowExtras[3], 10 * data.inflationFactors[3]);
+    const solo = api.historyPath({ ...inputs, householdMode: 'solo', retirementAge1: 31 }, settings);
+    assert.equal(solo.skip, 1);
+});
+
+test('only full overlapping windows count and any shortfall fails even after recovery', () => {
+    const api = loadSimulationApi();
+    const inputs = { ...createBaseInputs(), startYear: 2030 };
+    const settings = { year: 2025, stocks: 0, retired: false };
+    const windows = api.historicalWindows(inputs, settings, [{ amount: 1001, startYear: 2030, endYear: 2030 }]);
+    assert.equal(windows.length, 95);
+    assert.equal(windows[0].year, 1928);
+    assert.equal(windows.at(-1).year, 2022);
+    assert.ok(windows.every(w => !w.success && Number.isFinite(w.realEnd)));
+    assert.equal(api.historicalWindows(inputs, { ...settings, retired: true }, []).length, 97);
+});
+
+test('saved plans restore historical settings and reject invalid allocations', () => {
+    const api = loadSimulationApi();
+    const historical = { year: 1973, stocks: 70, retired: true };
+    const plan = savedPlan({ analysisMode: 'historical', historical });
+    assert.ok(api.restoreNamedScenario(plan));
+    assert.deepEqual(plain(api.captureScenario('Replay').historical), historical);
+    historical.stocks = 105;
+    assert.equal(api.validateSavedScenario(plan), false);
+});
+
+function dynamicInputs() {
+    return { ...createBaseInputs(), currentAssets: 10000, startYear: 2030, annualSpending: 1200,
+        householdMode: 'solo', retirementAge1: 30, endAge1: 35,
+        dynamic: { enabled: true, trigger: 15, cut: 20, floor: 90 } };
+}
+
+test('spending reacts next year, respects the real floor, never compounds and recovers', () => {
+    const api = loadSimulationApi();
+    const input = dynamicInputs();
+    const path = { annualReturnRates: [-.15, -.2, 0, .3, -.5] };
+    const result = api.calculateScenarioPortfolioGrowth(input, path);
+    assert.deepEqual(plain(result.cashflowSpending), [0,1200,1080,1080,1080,1200]);
+    assert.deepEqual(plain(result.reducedYears), [2032,2033,2034]);
+    assert.equal(result.realCuts, 360);
+    input.dynamic.floor = 150;
+    assert.equal(api.calculateScenarioPortfolioGrowth(input, path).realCuts, 0);
+});
+
+test('high water mark ignores withdrawals, uses real returns and never cuts insurance or extras', () => {
+    const api = loadSimulationApi();
+    const input = dynamicInputs();
+    assert.equal(api.calculateScenarioPortfolioGrowth(input).realCuts, 0);
+    input.insurance = [insurancePolicy(), insurancePolicy()];
+    const result = api.calculateScenarioPortfolioGrowth(input, { annualInflationRates: [.25] },
+        [{ amount: 100, startYear: 2032, endYear: 2032 }]);
+    assert.equal(result.cashflowSpending[2], 1350);
+    assert.equal(result.cashflowInsurance[2], 150);
+    assert.equal(result.cashflowExtras[2], 125);
+    assert.equal(result.cashflowNet[2], -1625);
+});
+
+test('cuts begin only after both stop even with salary phases', () => {
+    const api = loadSimulationApi();
+    const input = { ...dynamicInputs(), householdMode: 'couple', retirementAge2: 33, work: gradualWork() };
+    const result = api.calculateScenarioPortfolioGrowth(input, { annualReturnRates: [-.3] });
+    assert.deepEqual(plain(result.reducedYears), [2034,2035]);
+    assert.equal(result.cashflowSpending[3], 1200);
+});
+
+test('fixed and dynamic use identical draws and averages include uncut paths', () => {
+    const api = loadSimulationApi();
+    const input = { ...dynamicInputs(), endAge1: 32, currentAssets: 2900 };
+    let calls = 0;
+    api.setScenarioFactory(() => ({ annualReturnRates: [calls++ ? 0 : -.2] }));
+    const result = api.runMonteCarloAnalysis(input, 2, 0, 0);
+    assert.equal(calls, 2);
+    assert.equal(result.fixedRate, .5);
+    assert.equal(result.successRate, 1);
+    assert.equal(result.meanCutYears, .5);
+    assert.equal(result.meanCuts, 60);
+});
+
+test('saved rules are isolated and old plans use fixed spending', () => {
+    const api = loadSimulationApi();
+    const plan = savedPlan({ dynamic: dynamicInputs().dynamic });
+    assert.ok(api.restoreNamedScenario(plan));
+    assert.deepEqual(plain(api.captureScenario('copy').dynamic), plan.dynamic);
+    const cached = api.comparisonResult(plan);
+    plan.dynamic.floor = 0;
+    assert.notEqual(api.comparisonResult(plan), cached);
+    plan.dynamic.cut = 101;
+    assert.equal(api.validateSavedScenario(plan), false);
+    api.restoreNamedScenario(savedPlan());
+    assert.equal(api.getInputs().dynamic.enabled, false);
 });
