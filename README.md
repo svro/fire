@@ -76,6 +76,16 @@ Because locale files are fetched over HTTP, opening `index.html` directly via `f
 - Saved historical extra costs retain their dates. Expired costs are excluded; ongoing recurring costs apply only to remaining years, including the current year if applicable.
 - Household spending stays unchanged after one person's end age. Pensions stop after that person's end age. The model assumes full pension indexation and does not model survivor pensions.
 
+## Saved scenarios
+
+Use **Scenarios → Pin baseline** to freeze the current inputs until the page reloads. Adjust the two retirement sliders (one for solo plans) or any planner input. The table and graph update immediately, with Monte Carlo results following after a short pause. The difference in balances uses the same calendar year for all plans, targeting age 65 of the first person in the first plan, bounded by the common projection horizon. The minimum starts in the first year when everyone has stopped working.
+
+**Save plan** keeps up to 12 independent snapshots in this browser. **My plans** lets you rename, load, replace, delete or select plans. Load, replace and delete have one-step undo until the next saved-plan change. Selecting plans switches to saved comparisons. Desktop shows up to four selections. On phones the first selected plan stays on the left and a selector switches the right column when more than two are selected. **Live comparison** returns to the pinned baseline. Details include pension balances, simulation settings, median and P10 outcomes. Comparisons always use the base case and Monte Carlo regardless of the planner's stress view.
+
+Comparison amounts are expressed in the snapshot's starting-year purchasing power. Snapshots with different currencies or starting years cannot be selected together. Saved projections retain their original calendar; loading into the active planner starts from the current year. Save again to create a new current-year snapshot. End balances may have different horizons, which are shown explicitly.
+
+Monte Carlo comparisons use a fixed seed and shared random shocks, including across different horizons. Each plan retains its own simulation count and volatility assumptions, shown in the comparison. This makes comparisons reproducible rather than changing with each render. No financial data is uploaded; clearing browser storage deletes the saved plans. Invalid saved data or failed writes are reported without replacing existing stored plans.
+
 ## Deployment
 
 The app can be hosted on any static host that serves plain HTML, CSS, JS, and JSON files, for example:

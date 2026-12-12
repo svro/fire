@@ -22,6 +22,7 @@
                 </div>
             </div>
             <div class="toolbar-controls">
+                <a class="scenario-jump" href="#scenarios" data-i18n="scenariosTitle"></a>
                 <div class="language-switcher" role="group" aria-label="Language switcher">
                     <button type="button" class="language-option" data-language-option="nl">NL</button>
                     <button type="button" class="language-option" data-language-option="en">EN</button>
@@ -230,6 +231,47 @@
                 </div>
             </div>
         </div>
+        <section class="scenarios-panel" id="scenarios" aria-labelledby="scenariosHeading">
+            <div class="scenarios-heading">
+                <h2 id="scenariosHeading" data-i18n="scenariosTitle"></h2>
+                <button type="button" class="scenario-primary" id="scenarioPin" data-i18n="scenarioPin"></button>
+            </div>
+            <div class="scenario-tools">
+                <button type="button" id="scenarioMode" hidden></button>
+                <button type="button" id="scenarioSaveToggle" aria-controls="scenarioSaveForm" aria-expanded="false" data-i18n="scenarioSave"></button>
+                <button type="button" id="scenarioManageToggle" aria-controls="scenarioManage" aria-expanded="false"><span data-i18n="scenarioManage"></span> <span class="scenario-count" id="scenarioCount"></span></button>
+            </div>
+            <form id="scenarioSaveForm" class="scenario-save-form" hidden>
+                <div><label for="scenarioName" data-i18n="scenarioName"></label>
+                    <input id="scenarioName" type="text" maxlength="60" required autocomplete="off" aria-describedby="scenarioStorageNote">
+                </div>
+                <button type="submit" class="scenario-primary" data-i18n="scenarioSave"></button>
+            </form>
+            <div class="scenario-feedback" role="status" aria-live="polite"><span id="scenarioStatus"></span>
+                <button type="button" id="scenarioUndo" hidden data-i18n="scenarioUndo"></button>
+            </div>
+            <div id="scenarioManage" hidden>
+                <p class="scenario-note" id="scenarioStorageNote" data-i18n="scenarioStorageNote"></p>
+                <span id="scenarioSelectionCount" class="scenario-note"></span>
+                <div id="savedScenarioList" class="saved-scenario-list"></div>
+            </div>
+            <p id="scenarioIntro" class="scenario-note" data-i18n="scenariosIntro"></p>
+            <div id="scenarioQuick" hidden>
+                <label><span data-i18n="retirementAge1"></span><strong id="quickAge1"></strong><input type="range" data-person="1"></label>
+                <label><span data-i18n="scenarioPartner"></span><strong id="quickAge2"></strong><input type="range" data-person="2"></label>
+            </div>
+            <div id="scenarioPair" hidden></div>
+            <div id="scenarioComparison"></div>
+            <div class="scenario-chart-wrap" id="scenarioChartWrap" hidden>
+                <h3 data-i18n="scenarioChartTitle"></h3><span class="scenario-note" id="scenarioReal"></span>
+                <div class="scenario-chart-shell"><canvas id="scenarioComparisonChart" role="img" data-i18n-aria="scenarioChartTitle"></canvas></div>
+            </div>
+            <details id="scenarioDetails" hidden>
+                <summary data-i18n="scenarioDetails"></summary>
+                <div id="scenarioMore"></div>
+                <p class="scenario-note" data-i18n="scenarioCompareNote"></p>
+            </details>
+        </section>
         <footer class="site-notice" aria-label="Privacy notice">
             <h2 class="site-notice-title" data-i18n="privacyTitle"></h2>
             <p class="site-notice-text" data-i18n="privacyLine1"></p>
@@ -238,5 +280,6 @@
         </footer>
     </div>
     <script src="script.js"></script>
+    <script src="scenarios.js"></script>
 </body>
 </html>

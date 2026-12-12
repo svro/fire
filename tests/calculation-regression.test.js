@@ -41,7 +41,7 @@ function createMockElement(overrides = {}) {
 
 function loadSimulationApi(storedValues = {}) {
     const scriptPath = path.join(__dirname, '..', 'script.js');
-    const source = fs.readFileSync(scriptPath, 'utf8') + `
+    const source = fs.readFileSync(scriptPath, 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'scenarios.js'), 'utf8') + `
 globalThis.__testExports = {
     calculateScenarioPortfolioGrowth,
     getProjectionDuration,
@@ -58,6 +58,16 @@ globalThis.__testExports = {
     updateChart,
     formatCurrencyAmount,
     setHouseholdMode,
+    captureScenario, validateSavedScenario, readSavedScenarios, saveNamedScenario,
+    restoreNamedScenario, calculateSavedScenario, renderSavedScenarios, renderScenarioComparison,
+    handleScenarioAction, undoSavedScenarioChange, seededScenarioRandom,
+    pinScenario, comparisonPlans, comparisonResult,
+    setWidth(width) { window.innerWidth = width; },
+    getSavedScenarios() { return savedScenarios; },
+    setSavedScenarios(value) { savedScenarios = value; },
+    setStorageFailure(value) { globalThis.__storageFailure = value; },
+    getExtraCosts() { return extraCosts; },
+    getInputs: getSimulationInputs,
     setScenarioFactory(factory) { buildRandomScenario = factory; },
     setExtraCosts(value) { extraCosts = value; },
     resetExtraCosts() { extraCosts = []; }
@@ -130,6 +140,8 @@ globalThis.__testExports = {
         JSON,
         Intl,
         Promise,
+        setTimeout() { return 1; },
+        clearTimeout() {},
         Set,
         Map,
         Array,
@@ -141,8 +153,11 @@ globalThis.__testExports = {
             getItem(key) {
                 return storedValues[key] ?? null;
             },
-            setItem() {},
-            removeItem() {}
+            setItem(key, value) {
+                if (sandbox.__storageFailure) throw new Error('Storage unavailable');
+                storedValues[key] = value;
+            },
+            removeItem(key) { delete storedValues[key]; }
         },
         window: {
             innerWidth: 1280,
@@ -736,4 +751,242 @@ test('deterministic and stress summaries disclose earlier shortfalls after recov
         assert.ok(api.getElement('portfolioChartSummary').textContent.includes('analysisSummaryShortfall'));
         assert.equal(api.translations.findLast(t => t.key === 'analysisSummaryShortfall').params.year, new Date().getFullYear() + 1);
     }
+});
+
+function savedPlan(overrides = {}) {
+    const inputs = createBaseInputs();
+    const { householdMode, annualReturn, ...controls } = inputs;
+    return {
+        version: 1, id: 'plan-1', name: 'Plan A', startYear: 2026,
+        savedAt: '2026-11-06T12:00:00.000Z', householdMode, currency: 'EUR',
+        analysisMode: 'deterministic', showRealValues: true, chartView: 'portfolio',
+        selected: true, costs: [],
+        controls: { ...controls, portfolioReturns: annualReturn, simulationCount: 250, returnVolatility: 12, inflationVolatility: 1 },
+        ...overrides
+    };
+}
+
+function fillScenarioControls(api, plan) {
+    api.setHouseholdMode(plan.householdMode, { refresh: false });
+    for (const [key, value] of Object.entries(plan.controls)) api.getElement(key).value = String(value);
+    api.getElement('analysisMode').value = plan.analysisMode;
+    api.getElement('showRealValues').checked = plan.showRealValues;
+    api.setExtraCosts(plan.costs);
+}
+
+test('named scenario survives storage round trip and remains isolated from live edits', () => {
+    const storage = {};
+    const api = loadSimulationApi(storage);
+    const plan = savedPlan({ costs: [{ id: 'car-1', label: 'Car', type: 'one-time', amount: 200, startYear: 2027, endYear: 2027 }] });
+    fillScenarioControls(api, plan);
+    assert.equal(api.saveNamedScenario('  Earlier retirement  '), true);
+    api.getElement('currentAssets').value = '99999';
+    plan.costs[0].amount = 900;
+    const restored = loadSimulationApi(storage).readSavedScenarios();
+    assert.equal(restored.length, 1);
+    assert.equal(restored[0].name, 'Earlier retirement');
+    assert.equal(restored[0].controls.currentAssets, 1000);
+    assert.equal(restored[0].costs[0].amount, 200);
+});
+
+test('load restores both people, extras, analysis settings and preferences together', () => {
+    const storage = {};
+    const api = loadSimulationApi(storage);
+    const plan = savedPlan({ currency: 'USD', analysisMode: 'stress-pension', chartView: 'cashflow',
+        costs: [{ id: 'cost-1', label: 'Studies', type: 'yearly', amount: 100, startYear: 2027, endYear: 2028 }] });
+    plan.controls.currentAssets = 100000;
+    assert.equal(api.restoreNamedScenario(plan), true);
+    for (const [key, value] of Object.entries(plan.controls)) assert.equal(Number(api.getElement(key).value), value);
+    assert.deepEqual(plain(api.getExtraCosts()), plan.costs);
+    assert.equal(storage.displayCurrency, 'USD');
+    assert.equal(storage.analysisMode, 'stress-pension');
+    assert.equal(storage.activeChartView, 'cashflow');
+    assert.equal(storage.showRealValues, 'true');
+    assert.equal(api.getInputs().householdMode, 'couple');
+});
+
+test('comparison uses each snapshots extra costs and frozen calendar, without changing active inputs', () => {
+    const api = loadSimulationApi();
+    api.setExtraCosts([{ id: 'live-cost', label: 'Live', amount: 999, startYear: 2027, endYear: 2027, type: 'one-time' }]);
+    const plan = savedPlan({ costs: [{ id: 'saved-cost', label: 'Saved', amount: 10, startYear: 2027, endYear: 2027, type: 'one-time' }] });
+    const result = api.calculateSavedScenario(plan);
+    assert.deepEqual(plain(result.base.years), [2026, 2027, 2028, 2029, 2030]);
+    assert.deepEqual(plain(result.realValues), [1000, 1090, 1140, 1060, 980]);
+    assert.equal(result.minimum, 980);
+    assert.equal(result.minimumYear, 2030);
+    assert.equal(api.getExtraCosts()[0].amount, 999);
+});
+
+test('comparison pension balances match actual first eligible cashflow and omit hidden partner', () => {
+    const api = loadSimulationApi();
+    const plan = savedPlan({ householdMode: 'solo' });
+    Object.assign(plan.controls, { currentAge1: 60, retirementAge1: 60, endAge1: 65,
+        pensionAge: 63, monthlyPension: 100, currentAssets: 10000, annualSpending: 1000, inflation: 0 });
+    const result = api.calculateSavedScenario(plan);
+    assert.deepEqual(plain(result.pension1), { year: 2029, value: 8200 });
+    assert.equal(result.pension2, null);
+    plan.controls.monthlyPension = 0;
+    assert.equal(api.calculateSavedScenario(plan).pension1, null);
+});
+
+test('comparison Monte Carlo is reproducible and shorter horizons share the same yearly shocks', () => {
+    const api = loadSimulationApi();
+    const plan = savedPlan();
+    const first = api.calculateSavedScenario(plan);
+    const second = api.calculateSavedScenario(plan);
+    assert.deepEqual(plain(first.mc), plain(second.mc));
+    const longer = savedPlan();
+    longer.controls.endAge1 += 2;
+    longer.controls.endAge2 += 2;
+    const extended = api.calculateSavedScenario(longer);
+    assert.deepEqual(plain(first.mc.p50), plain(extended.mc.p50.slice(0, first.mc.p50.length)));
+});
+
+test('replace, rename, delete and undo preserve independent named plans', () => {
+    const api = loadSimulationApi();
+    const a = savedPlan();
+    const b = savedPlan({ id: 'plan-2', name: 'Plan B' });
+    api.setSavedScenarios([a, b]);
+    fillScenarioControls(api, b);
+    api.getElement('currentAssets').value = '20000';
+    api.handleScenarioAction('update', a.id);
+    assert.equal(api.getSavedScenarios()[0].controls.currentAssets, 20000);
+    assert.equal(api.getSavedScenarios()[1].controls.currentAssets, 1000);
+    assert.equal(api.undoSavedScenarioChange(), true);
+    assert.equal(api.getSavedScenarios()[0].controls.currentAssets, 1000);
+    api.handleScenarioAction('rename', a.id, 'New name');
+    api.handleScenarioAction('delete', b.id);
+    assert.equal(api.getSavedScenarios().length, 1);
+    assert.equal(api.undoSavedScenarioChange(), true);
+    assert.equal(api.getSavedScenarios().length, 2);
+    assert.equal(api.getSavedScenarios()[0].name, 'New name');
+});
+
+test('storage failure preserves the saved snapshot and reports failure', () => {
+    const api = loadSimulationApi();
+    const plan = savedPlan();
+    api.setSavedScenarios([plan]);
+    api.setStorageFailure(true);
+    api.handleScenarioAction('delete', plan.id);
+    assert.equal(api.getSavedScenarios().length, 1);
+    assert.equal(api.getElement('scenarioStatus').textContent, 'scenarioStorageError');
+});
+
+test('comparison selection is limited to four and saving is limited to twelve', () => {
+    const api = loadSimulationApi();
+    const plans = Array.from({ length: 12 }, (_, i) => savedPlan({ id: `plan-${i}`, selected: i < 4 }));
+    api.setSavedScenarios(plans);
+    api.handleScenarioAction('select', 'plan-4', true);
+    assert.equal(api.getSavedScenarios().filter(p => p.selected).length, 4);
+    fillScenarioControls(api, plans[0]);
+    assert.equal(api.saveNamedScenario('Thirteenth'), false);
+    assert.equal(api.getSavedScenarios().length, 12);
+});
+
+test('comparison rejects mixed currencies or starting years and escapes scenario names', () => {
+    const api = loadSimulationApi();
+    const plan = savedPlan({ name: '<img src=x onerror=alert(1)>' });
+    api.setSavedScenarios([plan]);
+    api.renderSavedScenarios();
+    assert.ok(!api.getElement('savedScenarioList').innerHTML.includes('<img'));
+    api.renderScenarioComparison();
+    assert.ok(!api.getElement('scenarioComparison').innerHTML.includes('<img'));
+    assert.equal(api.charts.at(-1).data.datasets[0].label, plan.name);
+    api.setSavedScenarios([plan, savedPlan({ id: 'plan-2', currency: 'USD' })]);
+    api.renderScenarioComparison();
+    assert.equal(api.getElement('scenarioComparison').textContent, 'scenarioMismatch');
+    api.setSavedScenarios([plan, savedPlan({ id: 'plan-2', startYear: 2027 })]);
+    api.renderScenarioComparison();
+    assert.equal(api.getElement('scenarioComparison').textContent, 'scenarioMismatch');
+});
+
+test('malformed stored scenarios are rejected instead of being silently rewritten', () => {
+    const invalid = savedPlan();
+    invalid.controls.inflation = 'invalid';
+    assert.equal(loadSimulationApi().validateSavedScenario(invalid), false);
+    const storage = { fireSavedScenariosV1: JSON.stringify([invalid]) };
+    assert.throws(() => loadSimulationApi(storage).readSavedScenarios());
+    assert.equal(storage.fireSavedScenariosV1, JSON.stringify([invalid]));
+    assert.throws(() => loadSimulationApi({ fireSavedScenariosV1: '{' }).readSavedScenarios());
+});
+
+test('undo cannot discard a new plan saved after an earlier deletion', () => {
+    const api = loadSimulationApi();
+    api.setSavedScenarios([savedPlan()]);
+    api.handleScenarioAction('delete', 'plan-1');
+    fillScenarioControls(api, savedPlan());
+    assert.equal(api.saveNamedScenario('New plan'), true);
+    assert.equal(api.undoSavedScenarioChange(), false);
+    assert.equal(api.getSavedScenarios().length, 1);
+    assert.equal(api.getSavedScenarios()[0].name, 'New plan');
+});
+
+test('a saved plan can still be loaded when browser persistence is blocked', () => {
+    const api = loadSimulationApi();
+    const plan = savedPlan();
+    plan.controls.currentAssets = 100000;
+    api.setStorageFailure(true);
+    assert.equal(api.restoreNamedScenario(plan), true);
+    assert.equal(api.getInputs().currentAssets, 100000);
+    assert.equal(api.getElement('scenarioStatus').textContent, 'scenarioLoadedNotSaved');
+});
+
+test('live comparison freezes the reference and follows changes without saving', () => {
+    const api = loadSimulationApi();
+    fillScenarioControls(api, savedPlan());
+    api.pinScenario();
+    api.getElement('retirementAge1').value = '31';
+    api.updateChart();
+    const [base, live] = api.comparisonPlans();
+    assert.equal(base.controls.retirementAge1, 32);
+    assert.equal(live.controls.retirementAge1, 31);
+    assert.equal(api.getSavedScenarios().length, 0);
+    assert.ok(api.getElement('scenarioComparison').innerHTML.includes('31 / 31'));
+    assert.notDeepEqual(api.comparisonResult(base).realValues, api.comparisonResult(live).realValues);
+});
+
+test('one step undo after loading recovers unsaved planner inputs and extra costs', () => {
+    const api = loadSimulationApi();
+    const live = savedPlan({ costs: [{ id: 'car', label: 'Car', amount: 50, type: 'one-time', startYear: 2030, endYear: 2030 }] });
+    live.controls.currentAssets = 20000;
+    fillScenarioControls(api, live);
+    const saved = savedPlan();
+    saved.controls.currentAssets = 100000;
+    api.setSavedScenarios([saved]);
+    api.handleScenarioAction('load', 'plan-1');
+    assert.equal(api.getInputs().currentAssets, 100000);
+    assert.equal(api.undoSavedScenarioChange(), true);
+    assert.equal(api.getInputs().currentAssets, 20000);
+    assert.deepEqual(plain(api.getExtraCosts()), live.costs);
+    assert.equal(api.undoSavedScenarioChange(), false);
+});
+
+test('mobile view limits the visible pair without losing desktop selections', () => {
+    const api = loadSimulationApi();
+    api.setSavedScenarios([1, 2, 3, 4].map(i => savedPlan({ id: 'plan-' + i })));
+    api.setWidth(390);
+    assert.equal(api.comparisonPlans().length, 2);
+    assert.equal(api.getElement('scenarioPair').hidden, false);
+    api.setWidth(1280);
+    assert.equal(api.comparisonPlans().length, 4);
+    assert.equal(api.getElement('scenarioPair').hidden, true);
+});
+
+test('retirement minimum excludes accumulation and begins after the last working year', () => {
+    const api = loadSimulationApi();
+    const plan = savedPlan();
+    plan.controls.annualSpending = 0;
+    const result = api.calculateSavedScenario(plan, false);
+    assert.equal(result.minimumYear, 2029);
+    assert.equal(result.minimum, 1150);
+    assert.equal(result.mc, null);
+});
+
+test('renaming reuses the result while a financial change invalidates it', () => {
+    const api = loadSimulationApi();
+    const plan = savedPlan();
+    const original = api.comparisonResult(plan);
+    assert.equal(api.comparisonResult({ ...plan, name: 'Changed', selected: false }), original);
+    plan.controls.annualSpending += 500;
+    assert.notEqual(api.comparisonResult(plan), original);
 });

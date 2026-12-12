@@ -159,6 +159,7 @@ function updateUI() {
     setChartMobileView(activeChartView);
     updateValueDisplays();
     updateChart();
+    if (typeof renderSavedScenarios === 'function') renderSavedScenarios();
     
     // Variabelen doorgeven aan de vertaling
     //document.getElementById('greeting').textContent = i18next.t('groet', { naam: 'Stijn' });
@@ -719,7 +720,8 @@ window.handleExtraCostActionByParams = handleExtraCostActionByParams;
 
 function setChartMobileView(view) {
     activeChartView = view === 'cashflow' ? 'cashflow' : 'portfolio';
-    localStorage.setItem(CHART_VIEW_STORAGE_KEY, activeChartView);
+    // Viewing a loaded plan must still work when browser storage is unavailable.
+    try { localStorage.setItem(CHART_VIEW_STORAGE_KEY, activeChartView); } catch { /* View preference only. */ }
 
     if (chartPanel) {
         chartPanel.dataset.mobileView = activeChartView;
@@ -922,11 +924,11 @@ function getExtraCostAmountForYear(currentYear, inflationRate, startYear) {
     }, 0);
 }
 
-function getExtraCostAmountForOffset(offset, simulationStartYear, inflationFactors) {
+function getExtraCostAmountForOffset(offset, simulationStartYear, inflationFactors, costs = extraCosts) {
     const currentYear = simulationStartYear + offset;
     const inflationFactor = inflationFactors[offset] || 1;
 
-    return extraCosts.reduce((total, cost) => {
+    return costs.reduce((total, cost) => {
         if (currentYear < cost.startYear || currentYear > cost.endYear) {
             return total;
         }
@@ -992,7 +994,7 @@ function updateCashflowSummary(data, helpers = {}) {
     cashflowChartSummary.textContent = summaryParts.join('  |  ');
 }
 
-function calculateScenarioPortfolioGrowth(inputs, scenario = {}) {
+function calculateScenarioPortfolioGrowth(inputs, scenario = {}, costs = extraCosts) {
     const householdMode = normalizeHouseholdMode(inputs.householdMode);
     const isCouple = householdMode === 'couple';
     const duration = getProjectionDuration(inputs);
@@ -1004,7 +1006,7 @@ function calculateScenarioPortfolioGrowth(inputs, scenario = {}) {
     const pension1Multiplier = scenario.pension1Multiplier ?? 1;
     const pension2Multiplier = scenario.pension2Multiplier ?? 1;
     const inflationFactors = buildInflationFactors(duration, annualInflationRates, defaultInflationRate);
-    const simulationStartYear = new Date().getFullYear();
+    const simulationStartYear = inputs.startYear ?? new Date().getFullYear();
     const data = {
         years: [],
         ages1: [],
@@ -1028,7 +1030,7 @@ function calculateScenarioPortfolioGrowth(inputs, scenario = {}) {
     };
 
     let portfolioValue = inputs.currentAssets;
-    const currentYearExtraCosts = getExtraCostAmountForOffset(0, simulationStartYear, inflationFactors);
+    const currentYearExtraCosts = getExtraCostAmountForOffset(0, simulationStartYear, inflationFactors, costs);
 
     const initialShortfall = Math.max(0, currentYearExtraCosts - portfolioValue);
     data.hasShortfall = initialShortfall > 0.005;
@@ -1082,7 +1084,7 @@ function calculateScenarioPortfolioGrowth(inputs, scenario = {}) {
         }
 
         const scenarioShockThisYear = extraCostShocks[offset] || 0;
-        const extraCostThisYear = getExtraCostAmountForOffset(offset, simulationStartYear, inflationFactors) + scenarioShockThisYear;
+        const extraCostThisYear = getExtraCostAmountForOffset(offset, simulationStartYear, inflationFactors, costs) + scenarioShockThisYear;
         const netCashflow = annualContributionThisYear + totalAnnualPensionThisYear - currentAnnualSpending - extraCostThisYear;
 
         portfolioValue = portfolioValue * (1 + annualReturnRate) + netCashflow;
@@ -1148,23 +1150,23 @@ function getPercentile(values, percentile) {
     return sortedValues[lowerIndex] * (1 - weight) + sortedValues[upperIndex] * weight;
 }
 
-function sampleStandardNormal() {
+function sampleStandardNormal(random = Math.random) {
     let u = 0;
     let v = 0;
 
-    while (u === 0) u = Math.random();
-    while (v === 0) v = Math.random();
+    while (u === 0) u = random();
+    while (v === 0) v = random();
 
     return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
 }
 
-function buildRandomScenario(duration, annualReturn, inflation, returnVolatility, inflationVolatility) {
+function buildRandomScenario(duration, annualReturn, inflation, returnVolatility, inflationVolatility, random = Math.random) {
     const annualReturnRates = [];
     const annualInflationRates = [];
 
     for (let year = 0; year < duration; year++) {
-        const sampledReturn = (annualReturn + sampleStandardNormal() * returnVolatility) / 100;
-        const sampledInflation = (inflation + sampleStandardNormal() * inflationVolatility) / 100;
+        const sampledReturn = (annualReturn + sampleStandardNormal(random) * returnVolatility) / 100;
+        const sampledInflation = (inflation + sampleStandardNormal(random) * inflationVolatility) / 100;
 
         annualReturnRates.push(clamp(sampledReturn, -0.95, 1.5));
         annualInflationRates.push(clamp(sampledInflation, -0.05, 0.2));
@@ -1176,14 +1178,14 @@ function buildRandomScenario(duration, annualReturn, inflation, returnVolatility
     };
 }
 
-function runMonteCarloAnalysis(inputs, simulationCount, returnVolatility, inflationVolatility, showRealValues = false) {
+function runMonteCarloAnalysis(inputs, simulationCount, returnVolatility, inflationVolatility, showRealValues = false, options = {}) {
     const duration = getProjectionDuration(inputs);
     const yearlyValues = Array.from({ length: duration + 1 }, () => []);
     let successCount = 0;
 
     for (let simulation = 0; simulation < simulationCount; simulation++) {
-        const scenario = buildRandomScenario(duration, inputs.annualReturn, inputs.inflation, returnVolatility, inflationVolatility);
-        const result = calculateScenarioPortfolioGrowth(inputs, scenario);
+        const scenario = buildRandomScenario(options.pathLength ?? duration, inputs.annualReturn, inputs.inflation, returnVolatility, inflationVolatility, options.random);
+        const result = calculateScenarioPortfolioGrowth(inputs, scenario, options.costs);
 
         if (!result.hasShortfall) {
             successCount++;
@@ -1270,7 +1272,14 @@ function updatePortfolioSummary(mode, monteCarloAnalysis, stressDefinition, scen
 }
 
 // Single active chart renderer for deterministic, Monte Carlo, and stress modes.
-function updateChart() {
+let plannerSimulationTimer;
+function updateChart(deferSimulation = false) {
+    clearTimeout(plannerSimulationTimer);
+    if (typeof refreshLiveComparison === 'function') refreshLiveComparison();
+    if (deferSimulation === true && getAnalysisMode() === 'monte-carlo') {
+        plannerSimulationTimer = setTimeout(updateChart, 180);
+        return;
+    }
     const inputs = getSimulationInputs();
     const analysisMode = getAnalysisMode();
     const deterministicData = calculateScenarioPortfolioGrowth(inputs);
@@ -1286,7 +1295,8 @@ function updateChart() {
     const inflationVolatility = inflationVolatilitySlider ? parseFloat(inflationVolatilitySlider.value) : 1;
     const showRealValues = showRealValuesCheckbox ? showRealValuesCheckbox.checked : false;
     const monteCarloAnalysis = analysisMode === 'monte-carlo'
-        ? runMonteCarloAnalysis(inputs, simulationCount, returnVolatility, inflationVolatility, showRealValues)
+        ? runMonteCarloAnalysis(inputs, simulationCount, returnVolatility, inflationVolatility, showRealValues,
+            { random: seededScenarioRandom(), pathLength: 110 })
         : null;
 
     if (portfolioChart) {
@@ -1803,7 +1813,7 @@ currentAge1Slider.addEventListener('input', function() {
         endAge1Slider.value = parseInt(retirementAge1Slider.value) + 1;
         endAge1Value.textContent = endAge1Slider.value;
     }
-    updateChart();
+    updateChart(true);
 });
 
 currentAge2Slider.addEventListener('input', function() {
@@ -1817,7 +1827,7 @@ currentAge2Slider.addEventListener('input', function() {
         endAge2Slider.value = parseInt(retirementAge2Slider.value) + 1;
         endAge2Value.textContent = endAge2Slider.value;
     }
-    updateChart();
+    updateChart(true);
 });
 
 retirementAge1Slider.addEventListener('input', function() {
@@ -1832,7 +1842,7 @@ retirementAge1Slider.addEventListener('input', function() {
         endAge1Value.textContent = endAge1Slider.value;
     }
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 retirementAge2Slider.addEventListener('input', function() {
@@ -1847,7 +1857,7 @@ retirementAge2Slider.addEventListener('input', function() {
         endAge2Value.textContent = endAge2Slider.value;
     }
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 endAge1Slider.addEventListener('input', function() {
@@ -1856,7 +1866,7 @@ endAge1Slider.addEventListener('input', function() {
         this.value = retirementAge1 + 1;
     }
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 
@@ -1866,7 +1876,7 @@ endAge2Slider.addEventListener('input', function() {
         this.value = retirementAge2 + 1;
     }
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 currentAssetsSlider.addEventListener('input', function() {
@@ -1876,78 +1886,78 @@ currentAssetsSlider.addEventListener('input', function() {
 
     syncCurrentAssetsSlider(nextValue, direction);
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 annualContributionSlider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 annualContribution2Slider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 portfolioReturnsSlider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 inflationSlider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 annualSpendingSlider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 pensionAgeSlider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 monthlyPensionSlider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 pensionAge2Slider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 monthlyPension2Slider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 showRealValuesCheckbox.addEventListener('change', function() {
     localStorage.setItem(SHOW_REAL_VALUES_STORAGE_KEY, String(showRealValuesCheckbox.checked));
-    updateChart();
+    updateChart(true);
 });
 
 analysisModeSelect.addEventListener('change', function() {
     localStorage.setItem(ANALYSIS_MODE_STORAGE_KEY, analysisModeSelect.value);
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 simulationCountSlider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 returnVolatilitySlider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 inflationVolatilitySlider.addEventListener('input', function() {
     updateValueDisplays();
-    updateChart();
+    updateChart(true);
 });
 
 extraCostPresetButtons.forEach(button => {
@@ -2020,7 +2030,7 @@ extraCostsList.addEventListener('focusin', function(event) {
 
 document.addEventListener("DOMContentLoaded", function() {
     // Selecteer alle sliders op de pagina
-    const sliders = document.querySelectorAll('input[type="range"]');
+    const sliders = document.querySelectorAll('input[type="range"][id]');
 
     syncCurrentAssetsSlider(currentAssetsSlider.value);
 
